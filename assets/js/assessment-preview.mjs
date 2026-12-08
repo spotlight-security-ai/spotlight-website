@@ -1,4 +1,9 @@
-import { apiUrl, buildLeadPayload, buildLookupUrl, looksBinary, MAX_SAMPLE_BYTES, observedAtIso, sampleCandidates, secretWarnings, validateFiles, validateResponse, validateSampleFile, verificationMessage } from './assessment-preview-core.mjs';
+import {
+  API, SAMPLE_FILES, apiErrorMessage, buildLeadPayload, observedAtIso, validateFiles, validateResponse, verificationMessage,
+} from './assessment-preview-core.mjs';
+import { deviceLookup } from './preview-catalog.mjs';
+import { analyzeFiles, readFiles } from './preview-engine.mjs';
+import { CHECK_LABELS, FORMAT_LABELS, STATUS_LABELS } from './preview-report-schema.mjs';
 
 const byId = id => document.getElementById(id);
 const text = value => typeof value === 'string' || typeof value === 'number' ? String(value) : '';
@@ -10,15 +15,15 @@ const node = (tag, className = '', content = '') => {
   return element;
 };
 const add = (parent, tag, className, content) => parent.appendChild(node(tag, className, content));
-const apiBase = window.SPOTLIGHT_PREVIEW_API_BASE || '';
+const label = value => STATUS_LABELS[text(value).toLowerCase()] || text(value).replaceAll('_', ' ');
 const previewEnabled = window.SPOTLIGHT_PREVIEW_ENABLED === true;
-const sampleSharingEnabled = window.SPOTLIGHT_PREVIEW_SAMPLE_SHARING_ENABLED === true;
 const headingTag = level => `h${Math.min(6, Math.max(2, Number(level) || 4))}`;
-const PREVIEW_UNAVAILABLE = 'The preview service is not enabled yet. You can still request a tailored assessment.';
+const PREVIEW_UNAVAILABLE = 'The preview is not available right now. You can still request a tailored assessment.';
 
 function statusBadge(value) {
-  const badge = node('span', 'preview-status', text(value).replaceAll('_', ' ') || 'Not verified');
-  badge.dataset.status = text(value).toLowerCase();
+  const key = text(value).toLowerCase();
+  const badge = node('span', 'preview-status', label(key) || 'Not verified');
+  badge.dataset.status = key;
   return badge;
 }
 
@@ -62,9 +67,8 @@ function renderRoutes(parent, routes, headingLevel = 5) {
   if (!list(routes).length) return;
   const group = resultGroup(parent, 'What the evidence says about collection', headingLevel);
   for (const route of routes) {
-    const label = text(route.label || route.mode || route.route).replaceAll('_', ' ') || 'Collection route';
     const itemLevel = Math.min(headingLevel + 1, 6);
-    const entry = card(group, label, route.status, text(route.reason || route.detail), itemLevel);
+    const entry = card(group, text(route.label || route.mode).replaceAll('_', ' ') || 'Collection route', route.status, text(route.reason), itemLevel);
     plainList(entry, 'Evidence', route.evidence, Math.min(itemLevel + 1, 6));
   }
 }
@@ -111,9 +115,7 @@ function renderLookup(payload) {
     renderRoutes(item, device.routes, 6);
     if (list(device.capabilities).length) {
       const group = resultGroup(item, 'Recorded capabilities', 6);
-      for (const capability of device.capabilities.slice(0, 20)) {
-        card(group, text(capability.name || capability.label) || 'Capability', capability.status, text(capability.reason), 6);
-      }
+      for (const capability of device.capabilities.slice(0, 20)) card(group, text(capability.name) || 'Capability', capability.status, text(capability.reason), 6);
     }
   }
   plainList(target, 'What still needs verification', payload.limitations);
@@ -129,318 +131,280 @@ export function renderPreview(payload, target = byId('preview-results'), options
   target.appendChild(statusBadge(payload.status));
   add(target, headingTag(titleLevel), 'preview-results-title', 'Your configuration preview');
   add(target, 'p', '', payload.summary);
-  if (payload.files.length) {
+  if (list(payload.files).length) {
     const group = resultGroup(target, 'Files reviewed', groupLevel);
     for (const file of payload.files.slice(0, 5)) {
-      const name = text(file.name || file.filename) || 'File';
-      card(group, name, file.status, [file.format, file.reason || file.detail].map(text).filter(Boolean).join(' · '), itemLevel);
+      const format = FORMAT_LABELS[file.format] || (file.status === 'partial' || file.format === 'unknown' ? '' : file.format);
+      card(group, text(file.name) || 'File', file.status, [format, file.reason].map(text).filter(Boolean).join(' · '), itemLevel);
     }
   }
   if (list(payload.findings).length) {
     const group = resultGroup(target, 'Prioritized findings', groupLevel);
-    for (const finding of payload.findings.slice(0, 50)) {
-      const entry = card(group, text(finding.title || finding.description || finding.type) || 'Finding', finding.severity || finding.status, text(finding.description), itemLevel);
+    const order = { critical: 0, high: 1, medium: 2, low: 3 };
+    const findings = [...payload.findings].sort((left, right) => (order[left.severity] ?? 4) - (order[right.severity] ?? 4));
+    for (const finding of findings.slice(0, 50)) {
+      const entry = card(group, text(finding.title) || 'Finding', finding.severity, text(finding.description), itemLevel);
       if (finding.evidence) add(entry, 'p', '', `Evidence: ${text(finding.evidence)}`);
       if (finding.recommendation) add(entry, 'p', '', `Next action: ${text(finding.recommendation)}`);
-      if (finding.file_name || finding.source) add(entry, 'p', '', `Source: ${text(finding.file_name || finding.source)}`);
-      if (finding.source_status) add(entry, 'p', '', `Source status: ${text(finding.source_status).replaceAll('_', ' ')}`);
-      if (finding.evidence_status) add(entry, 'p', '', `Evidence age: ${text(finding.evidence_status).replaceAll('_', ' ')}`);
+      const age = { current: 'Collected in the last 30 days', stale: 'Collected over 30 days ago', undated: 'Collection time not given' }[finding.evidence_status] || '';
+      add(entry, 'p', 'preview-result-meta', [
+        finding.file_name ? `Source: ${text(finding.file_name)}` : '',
+        finding.source_status === 'imported_assertion' ? 'Imported assertion' : '',
+        age,
+      ].filter(Boolean).join(' · '));
     }
   } else {
     add(target, 'p', 'preview-result-caveat', 'No findings were produced by the completed checks. Unassessed areas remain unknown.');
   }
   if (list(payload.devices).length) {
     const group = resultGroup(target, 'Observed devices', groupLevel);
-    for (const device of payload.devices.slice(0, 20)) {
-      const name = [device.make, device.model].map(text).filter(Boolean).join(' ') || text(device.name) || 'Observed device';
-      const entry = card(group, name, device.status || 'not_verified', text(device.reason || device.match_basis), itemLevel);
-      renderRoutes(entry, device.routes, Math.min(itemLevel + 1, 6));
+    for (const device of payload.devices.slice(0, 30)) {
+      const title = [[device.make, device.model].map(text).filter(Boolean).join(' '), text(device.name)].filter(Boolean).join(' · ') || 'Observed device';
+      const body = [device.version ? `Version ${text(device.version)}` : 'Version not in the file', device.source ? `From ${text(device.source)}` : ''].filter(Boolean).join(' · ');
+      card(group, title, device.identity_confidence === 'reported' ? 'reported' : 'partial_identity', body, itemLevel);
     }
   }
   if (list(payload.coverage).length) {
     const group = resultGroup(target, 'Checks and coverage', groupLevel);
-    for (const check of payload.coverage.slice(0, 50)) {
-      card(group, text(check.check || check.name || check.method) || 'Check', check.status, text(check.reason || check.detail), itemLevel);
-    }
+    for (const check of payload.coverage.slice(0, 60)) card(group, CHECK_LABELS[check.check] || text(check.check).replaceAll('_', ' ') || 'Check', check.status, text(check.reason), itemLevel);
   }
   if (list(payload.advisories).length) {
-    const group = resultGroup(target, 'Advisory context', groupLevel);
-    for (const advisory of payload.advisories.slice(0, 20)) {
-      card(group, text(advisory.id || advisory.advisory_id) || 'Advisory', advisory.status,
-        [advisory.basis || advisory.reason, advisory.source_status ? `Source status: ${advisory.source_status}` : ''].map(text).filter(Boolean).join(' · '), itemLevel);
+    const group = resultGroup(target, 'Advisories named in your files', groupLevel);
+    for (const advisory of payload.advisories.slice(0, 40)) {
+      card(group, text(advisory.id) || 'Advisory', advisory.status, [advisory.basis, advisory.source ? `Source: ${advisory.source}` : ''].map(text).filter(Boolean).join(' · '), itemLevel);
     }
   }
   plainList(target, 'Recommended next steps', payload.recommendations, groupLevel);
   plainList(target, 'Limits of this preview', payload.limitations, groupLevel);
 }
 
-export async function fetchJson(url, options = {}, purpose = 'preview') {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 60000);
+const ANALYSIS_TIMEOUT_MS = 30_000;
+
+/** Run the engine in a worker with a time limit; fall back to the page if workers are unavailable. */
+function analyzeInWorker(files, options) {
+  let worker;
   try {
-    const response = await fetch(url, { ...options, signal: controller.signal, credentials: 'omit' });
-    if (!response.ok) {
-      if (purpose === 'verify' && response.status === 404) throw new Error('This report link is invalid or has expired. Start a new preview to request another.');
-      if (purpose === 'lead' && response.status === 409) throw new Error('This preview has already been used to request an email report. Start a new preview to request another.');
-      if (purpose === 'lead' && response.status === 422) throw new Error('This preview is no longer eligible for an email report. Start a new preview.');
-      if (purpose === 'lead' && response.status === 503) throw new Error('Email delivery is unavailable right now. Your on-page results remain available.');
-      if (purpose === 'sample' && [404, 503].includes(response.status)) throw new Error('Sample sharing is unavailable right now. Your preview remains available.');
-      if (purpose === 'sample' && response.status === 413) throw new Error('The sample exceeds the 1 MiB limit.');
-      if (purpose === 'sample' && [415, 422].includes(response.status)) throw new Error('The sample was not accepted. Use a sanitized UTF-8 text file.');
-      if (purpose === 'sample' && response.status === 429) throw new Error('Too many sample requests. Please try again later.');
-      if (response.status === 404 || response.status === 503) throw new Error('The preview service is not available yet. You can still request a reviewed assessment.');
-      if (response.status === 413) throw new Error('The uploaded files exceed the service limit.');
-      if (response.status === 422 || response.status === 400) throw new Error('The service could not analyze these files. Check the formats and remove any remaining secrets.');
-      throw new Error('The preview service could not complete this request. Please try again.');
-    }
-    return await response.json();
-  } catch (error) {
-    if (error?.name === 'AbortError') throw new Error('The preview timed out. Please try again.');
-    if (error instanceof TypeError) throw new Error('The preview service could not be reached. Please try again later.');
-    throw error;
-  } finally {
-    window.clearTimeout(timeout);
+    worker = new Worker(new URL('./preview-worker.mjs', import.meta.url), { type: 'module' });
+  } catch {
+    return Promise.resolve().then(() => analyzeFiles(files, options));
   }
+  return new Promise((resolve, reject) => {
+    let started = false;
+    const finish = () => {
+      window.clearTimeout(timer);
+      worker.terminate();
+    };
+    const timer = window.setTimeout(() => {
+      finish();
+      reject(new Error('These files took too long to check. Try fewer or smaller files.'));
+    }, ANALYSIS_TIMEOUT_MS);
+    worker.addEventListener('message', event => {
+      started = true;
+      finish();
+      if (event.data?.ok) resolve(event.data.result);
+      else reject(new Error(event.data?.message || 'The files could not be checked.'));
+    });
+    worker.addEventListener('error', event => {
+      event.preventDefault();
+      finish();
+      if (started) reject(new Error('The files could not be checked.'));
+      else Promise.resolve().then(() => analyzeFiles(files, options)).then(resolve, reject);
+    });
+    // Copied, not transferred, so the page can still fall back if the worker cannot start.
+    worker.postMessage({ files, options });
+  });
+}
+
+export async function fetchJson(url, options = {}, purpose = 'lead') {
+  let response;
+  try {
+    // Same-origin only. Netlify's deploy-preview login uses a cookie, so 'omit' would block testing.
+    response = await fetch(url, { ...options, credentials: 'same-origin', signal: AbortSignal.timeout(45_000) });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('The request timed out. Please try again.');
+    throw new Error('Spotlight could not be reached. Check your connection and try again.');
+  }
+  let body = {};
+  try {
+    body = await response.json();
+  } catch {
+    // Non-JSON responses fall through to the status-based message.
+  }
+  if (!response.ok) throw new Error(apiErrorMessage(purpose, response.status, body));
+  return body;
 }
 
 const lookupForm = byId('lookup-form');
 if (lookupForm) {
-if (previewEnabled) {
-  for (const button of document.querySelectorAll('[data-preview-submit]')) button.disabled = false;
-} else {
-  for (const form of document.querySelectorAll('.preview-panel form')) {
-    form.setAttribute('aria-disabled', 'true');
-    for (const control of form.querySelectorAll('input, select, textarea, button')) control.disabled = true;
-  }
-  message('lookup-message', PREVIEW_UNAVAILABLE);
-  message('preview-message', PREVIEW_UNAVAILABLE);
-}
-let reportHandle = null;
-let reportContext = null;
-let shareableFiles = [];
-const samplePanel = byId('sample-contribution');
-const sampleForm = byId('sample-contribution-form');
-function resetSample() {
-  shareableFiles = [];
-  samplePanel.hidden = true;
-  sampleForm.hidden = false;
-  byId('sample-file').replaceChildren();
-  byId('sample-consent').checked = false;
-  message('sample-message', '');
-}
+  const previewForm = byId('preview-form');
+  const emailForm = byId('report-email-form');
+  const fileInput = byId('config-files');
+  const sampleButton = byId('sample-run');
+  let currentReport = null;
+  // Whether the email form can be offered; resolved once per page load.
+  const emailAvailable = previewEnabled
+    ? fetchJson(API.status, {}, 'status').then(status => status?.email === true, () => false)
+    : Promise.resolve(false);
 
-function showSampleOptions(files, reportedFiles) {
-  if (!sampleSharingEnabled) return;
-  const candidates = sampleCandidates(files, reportedFiles);
-  if (!candidates.length) return;
-  samplePanel.hidden = false;
-  shareableFiles = candidates.filter(({ file }) => file.size <= MAX_SAMPLE_BYTES);
-  if (!shareableFiles.length) {
-    sampleForm.hidden = true;
-    message('sample-message', 'Sample sharing accepts one text file up to 1 MiB. Create a smaller sanitized export and run a new preview.');
-    return;
-  }
-  const select = byId('sample-file');
-  for (const [index, candidate] of shareableFiles.entries()) {
-    const option = node('option', '', `${candidate.file.name} · ${candidate.status}`);
-    option.value = String(index);
-    select.appendChild(option);
-  }
-}
-lookupForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (!previewEnabled) {
-    message('lookup-message', PREVIEW_UNAVAILABLE);
-    return;
-  }
-  const button = lookupForm.querySelector('button[type=submit]');
-  resetFormA11y(lookupForm);
-  setFormBusy(lookupForm, true);
-  button.disabled = true;
-  byId('lookup-results').hidden = true;
-  message('lookup-message', 'Checking the recorded device evidence…');
-  try {
-    const url = buildLookupUrl(byId('device-make').value, byId('device-model').value, apiBase, window.location.origin);
-    const payload = validateResponse(await fetchJson(url), 'lookup');
-    renderLookup(payload);
-    message('lookup-message', 'Device evidence loaded.');
-    focusRenderedResult(byId('lookup-results'));
-  } catch (error) {
-    message('lookup-message', error instanceof Error ? error.message : 'Device lookup failed.', 'error');
-    const blankField = [byId('device-make'), byId('device-model')].find(field => !field.value.trim());
-    focusFormError(lookupForm, 'lookup-message', blankField);
-  } finally {
-    setFormBusy(lookupForm, false);
-    button.disabled = false;
-  }
-});
-
-for (const choice of document.querySelectorAll('input[name=path]')) {
-  choice.addEventListener('change', () => { byId('client-label-wrap').hidden = document.querySelector('input[name=path]:checked')?.value !== 'partner'; });
-}
-
-const fileInput = byId('config-files');
-fileInput.addEventListener('change', () => {
-  resetSample();
-  byId('preview-results').hidden = true;
-  byId('report-delivery').hidden = true;
-  reportHandle = null;
-  reportContext = null;
-  const listElement = byId('file-list');
-  listElement.replaceChildren();
-  for (const file of Array.from(fileInput.files || [])) {
-    const item = node('li');
-    add(item, 'span', '', file.name);
-    add(item, 'span', '', `${(file.size / 1024).toFixed(0)} KiB`);
-    listElement.appendChild(item);
-  }
-  try { if (fileInput.files?.length) validateFiles(fileInput.files); message('preview-message', ''); }
-  catch (error) { message('preview-message', error.message, 'error'); }
-});
-
-const previewForm = byId('preview-form');
-previewForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (!previewEnabled) {
-    message('preview-message', PREVIEW_UNAVAILABLE);
-    return;
-  }
-  const button = previewForm.querySelector('button[type=submit]');
-  resetFormA11y(previewForm);
-  setFormBusy(previewForm, true);
-  let errorField = fileInput;
-  button.disabled = true;
-  fileInput.disabled = true;
-  byId('preview-results').hidden = true;
-  byId('report-delivery').hidden = true;
-  resetSample();
-  reportHandle = null;
-  reportContext = null;
-  message('preview-message', 'Checking files before upload…');
-  try {
-    const files = validateFiles(fileInput.files);
-    errorField = byId('sanitized-confirm');
-    if (!errorField.checked) throw new Error('Confirm that these copies have been sanitized before upload.');
-    errorField = byId('observed-at');
-    const observedAt = observedAtIso(byId('observed-at').value);
-    errorField = fileInput;
-    for (const file of files) {
-      const content = await file.text();
-      if (looksBinary(content)) throw new Error(`${file.name} appears to be binary. Use a text export.`);
-      const warnings = secretWarnings(content);
-      if (warnings.length) throw new Error(`${file.name} may contain ${warnings.join(' or ')}. Remove it from a copy and try again.`);
+  if (previewEnabled) {
+    for (const button of document.querySelectorAll('[data-preview-submit]')) button.disabled = false;
+  } else {
+    for (const form of document.querySelectorAll('.preview-panel form')) {
+      form.setAttribute('aria-disabled', 'true');
+      for (const control of form.querySelectorAll('input, select, textarea, button')) control.disabled = true;
     }
-    const body = new FormData();
-    for (const file of files) body.append('files', file, file.name);
-    body.append('path', document.querySelector('input[name=path]:checked')?.value === 'partner' ? 'partner' : 'direct');
-    const clientLabel = byId('client-label').value.trim();
-    if (body.get('path') === 'partner' && clientLabel) body.append('client_label', clientLabel);
-    if (observedAt) body.append('observed_at', observedAt);
-    message('preview-message', 'Reviewing the supported evidence in your files…');
-    const payload = validateResponse(await fetchJson(apiUrl('/api/public/config-preview', apiBase, window.location.origin), { method: 'POST', body }), 'preview');
-    renderPreview(payload);
-    message('preview-message', 'Configuration preview ready.');
+    message('lookup-message', PREVIEW_UNAVAILABLE);
+    message('preview-message', PREVIEW_UNAVAILABLE);
+  }
+
+  const hideDelivery = () => {
+    currentReport = null;
+    byId('report-delivery').hidden = true;
+  };
+
+  async function showReport(report, notices) {
+    renderPreview(validateResponse(report, 'preview'));
+    currentReport = report;
+    const secretFiles = [...new Set(notices.filter(notice => notice.kind === 'secrets').map(notice => notice.file))];
+    message('preview-message', secretFiles.length
+      ? `Preview ready. ${secretFiles.join(', ')} contained what look like passwords or keys. They stayed on this computer and are not in the results.`
+      : 'Configuration preview ready. Nothing was uploaded.');
     focusRenderedResult(byId('preview-results'));
-    showSampleOptions(files, payload.files);
-    reportHandle = typeof payload.report_handle === 'string' && payload.report_handle ? payload.report_handle : null;
-    if (reportHandle) {
-      reportContext = { path: payload.path, clientLabel: payload.client_label };
-      byId('report-email-form').hidden = false;
+    if (await emailAvailable && report.status !== 'unsupported') {
+      emailForm.hidden = false;
       byId('report-delivery').hidden = false;
       message('report-email-message', '');
+    } else if (report.status !== 'unsupported') {
+      add(byId('preview-results'), 'p', 'preview-result-caveat', 'Emailed copies are not available right now. These results stay on this page until you close it.');
     }
-    else add(byId('preview-results'), 'p', 'preview-result-caveat', 'Email delivery is unavailable for this preview. Your on-page results remain available.');
-  } catch (error) {
-    message('preview-message', error instanceof Error ? error.message : 'Configuration preview failed.', 'error');
-    fileInput.disabled = false;
-    focusFormError(previewForm, 'preview-message', errorField);
-  } finally {
-    setFormBusy(previewForm, false);
-    button.disabled = false;
-    fileInput.disabled = false;
   }
-});
 
-sampleForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (!previewEnabled) {
-    message('sample-message', PREVIEW_UNAVAILABLE);
-    return;
-  }
-  const button = sampleForm.querySelector('button[type=submit]');
-  resetFormA11y(sampleForm);
-  setFormBusy(sampleForm, true);
-  button.disabled = true;
-  const previewButton = previewForm.querySelector('button[type=submit]');
-  previewButton.disabled = true;
-  fileInput.disabled = true;
-  message('sample-message', 'Checking the selected sample…');
-  try {
-    const choice = Number(byId('sample-file').value);
-    const candidate = Number.isInteger(choice) ? shareableFiles[choice] : null;
-    const file = validateSampleFile(candidate?.file, byId('sample-consent').checked);
-    let content;
-    try { content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()); }
-    catch { throw new Error('The selected sample must be UTF-8 text.'); }
-    if (looksBinary(content)) throw new Error('The selected sample appears to be binary. Use a text export.');
-    const warnings = secretWarnings(content);
-    if (warnings.length) throw new Error(`The selected sample may contain ${warnings.join(' or ')}. Remove it from a copy and try again.`);
-    const body = new FormData();
-    body.append('file', file, file.name);
-    body.append('consent', 'true');
-    message('sample-message', 'Sharing your sanitized sample for manual review…');
-    const response = await fetchJson(apiUrl('/api/public/preview-sample', apiBase, window.location.origin), { method: 'POST', body }, 'sample');
-    if (response?.status !== 'accepted') throw new Error('Sample sharing could not be confirmed. Please try again later.');
-    sampleForm.hidden = true;
-    message('sample-message', 'Sample received for manual review. It will not change this preview or create an automatic report or follow-up.');
-  } catch (error) {
-    message('sample-message', error instanceof Error ? error.message : 'Sample sharing failed.', 'error');
-    focusFormError(sampleForm, 'sample-message', byId('sample-consent'));
-  } finally {
-    setFormBusy(sampleForm, false);
-    button.disabled = false;
-    previewButton.disabled = false;
-    fileInput.disabled = false;
-  }
-});
+  lookupForm.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!previewEnabled) return message('lookup-message', PREVIEW_UNAVAILABLE);
+    resetFormA11y(lookupForm);
+    const make = byId('device-make').value.trim();
+    const model = byId('device-model').value.trim();
+    if (!make || !model || make.length > 80 || model.length > 120) {
+      message('lookup-message', 'Enter a make and exact model to search.', 'error');
+      return focusFormError(lookupForm, 'lookup-message', [byId('device-make'), byId('device-model')].find(field => !field.value.trim()));
+    }
+    renderLookup(validateResponse(deviceLookup(make, model), 'lookup'));
+    message('lookup-message', 'Device evidence loaded.');
+    focusRenderedResult(byId('lookup-results'));
+  });
 
-const emailForm = byId('report-email-form');
-emailForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (!previewEnabled) {
-    message('report-email-message', PREVIEW_UNAVAILABLE);
-    return;
+  for (const choice of document.querySelectorAll('input[name=path]')) {
+    choice.addEventListener('change', () => { byId('client-label-wrap').hidden = document.querySelector('input[name=path]:checked')?.value !== 'partner'; });
   }
-  const button = emailForm.querySelector('button[type=submit]');
-  resetFormA11y(emailForm);
-  setFormBusy(emailForm, true);
-  button.disabled = true;
-  message('report-email-message', 'Requesting a verification email…');
-  try {
-    const body = buildLeadPayload({
-      reportHandle, name: byId('lead-name').value, email: byId('lead-email').value,
-      company: byId('lead-company').value,
-      path: reportContext?.path,
-      clientLabel: reportContext?.clientLabel, consent: byId('lead-consent').checked,
-    });
-    const response = await fetchJson(apiUrl('/api/public/preview-lead', apiBase, window.location.origin), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    }, 'lead');
-    const confirmation = verificationMessage(response?.status);
-    reportHandle = null;
-    emailForm.hidden = true;
-    message('report-email-message', confirmation);
-  } catch (error) {
-    message('report-email-message', error instanceof Error ? error.message : 'Email request failed.', 'error');
-    const email = byId('lead-email');
-    const invalidContact = !byId('lead-name').value.trim() ? byId('lead-name')
-      : !email.value.trim() || !email.validity.valid ? email
-        : !byId('lead-company').value.trim() ? byId('lead-company')
-          : !byId('lead-consent').checked ? byId('lead-consent') : null;
-    focusFormError(emailForm, 'report-email-message', invalidContact);
-  } finally {
-    setFormBusy(emailForm, false);
-    button.disabled = false;
-  }
-});
+
+  fileInput.addEventListener('change', () => {
+    byId('preview-results').hidden = true;
+    hideDelivery();
+    const listElement = byId('file-list');
+    listElement.replaceChildren();
+    for (const file of Array.from(fileInput.files || [])) {
+      const item = node('li');
+      add(item, 'span', '', file.name);
+      add(item, 'span', '', `${Math.max(1, Math.round(file.size / 1024))} KiB`);
+      listElement.appendChild(item);
+    }
+    try { if (fileInput.files?.length) validateFiles(fileInput.files); message('preview-message', ''); }
+    catch (error) { message('preview-message', error.message, 'error'); }
+  });
+
+  previewForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!previewEnabled) return message('preview-message', PREVIEW_UNAVAILABLE);
+    const button = previewForm.querySelector('button[type=submit]');
+    resetFormA11y(previewForm);
+    setFormBusy(previewForm, true);
+    button.disabled = true;
+    byId('preview-results').hidden = true;
+    hideDelivery();
+    let errorField = fileInput;
+    message('preview-message', 'Reading your files in this browser…');
+    try {
+      const files = validateFiles(fileInput.files);
+      errorField = byId('observed-at');
+      const observedAt = observedAtIso(byId('observed-at').value) || null;
+      errorField = fileInput;
+      const { report, notices } = await analyzeInWorker(await readFiles(files), { observedAt });
+      await showReport(report, notices);
+    } catch (error) {
+      message('preview-message', error instanceof Error ? error.message : 'Configuration preview failed.', 'error');
+      focusFormError(previewForm, 'preview-message', errorField);
+    } finally {
+      setFormBusy(previewForm, false);
+      button.disabled = false;
+    }
+  });
+
+  sampleButton?.addEventListener('click', async () => {
+    if (!previewEnabled) return;
+    sampleButton.disabled = true;
+    byId('preview-results').hidden = true;
+    hideDelivery();
+    message('preview-message', 'Loading the synthetic sample files…');
+    try {
+      const files = [];
+      for (const path of SAMPLE_FILES) {
+        const response = await fetch(path, { credentials: 'same-origin' });
+        if (!response.ok) throw new Error('The sample files could not be loaded. Please try again.');
+        files.push({ name: path.split('/').at(-1), bytes: new Uint8Array(await response.arrayBuffer()) });
+      }
+      const listElement = byId('file-list');
+      listElement.replaceChildren();
+      for (const file of files) {
+        const item = node('li');
+        add(item, 'span', '', file.name);
+        add(item, 'span', '', 'synthetic sample');
+        listElement.appendChild(item);
+      }
+      const { report, notices } = await analyzeInWorker(files, { observedAt: null });
+      await showReport(report, notices);
+    } catch (error) {
+      message('preview-message', error instanceof Error ? error.message : 'The sample could not be loaded.', 'error');
+    } finally {
+      sampleButton.disabled = false;
+    }
+  });
+
+  emailForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!previewEnabled) return message('report-email-message', PREVIEW_UNAVAILABLE);
+    const button = emailForm.querySelector('button[type=submit]');
+    resetFormA11y(emailForm);
+    setFormBusy(emailForm, true);
+    button.disabled = true;
+    message('report-email-message', 'Sending your private link…');
+    try {
+      const body = buildLeadPayload({
+        report: currentReport,
+        name: byId('lead-name').value,
+        email: byId('lead-email').value,
+        company: byId('lead-company').value,
+        path: document.querySelector('input[name=path]:checked')?.value,
+        clientLabel: byId('client-label').value,
+        consent: byId('lead-consent').checked,
+      });
+      const response = await fetchJson(API.request, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }, 'lead');
+      const confirmation = verificationMessage(response?.status);
+      emailForm.hidden = true;
+      message('report-email-message', confirmation);
+    } catch (error) {
+      message('report-email-message', error instanceof Error ? error.message : 'Email request failed.', 'error');
+      const email = byId('lead-email');
+      const invalidContact = !byId('lead-name').value.trim() ? byId('lead-name')
+        : !email.value.trim() || !email.validity.valid ? email
+          : !byId('lead-company').value.trim() ? byId('lead-company')
+            : !byId('lead-consent').checked ? byId('lead-consent') : null;
+      focusFormError(emailForm, 'report-email-message', invalidContact);
+    } finally {
+      setFormBusy(emailForm, false);
+      button.disabled = false;
+    }
+  });
 }

@@ -1,0 +1,21 @@
+# Synthetic preview fixtures
+
+Every file here was written for parser and website demonstration. None came from a customer, a vendor appliance, a scanner, a Falcon tenant, or a Dragos tenant. Names, identifiers, dates, IP addresses, MAC addresses, findings, and version claims are illustrative. The IP addresses use the documentation ranges in RFC 5737, the MAC addresses are locally administered, and hostnames use `.test` or `demo-` names.
+
+`provenance.json` is the machine-readable public download list. Only entries with `public_demo: true` may be offered as example uploads. The two negative tests are internal fixtures.
+
+| File | Shape and source | Public demo | Limitation |
+| --- | --- | --- | --- |
+| `cisco_ios_demo.txt` | Cisco IOS-style `show running-config` excerpt, based on [Cisco sample configuration](https://www.cisco.com/en/US/docs/routers/access/800/850/software/configuration/guide/sampconf.html) | Yes | Handwritten excerpt, not a complete IOS export. `version 17.9` is a config format marker, not proof of installed firmware. |
+| `fortios_demo.conf` | FortiOS CLI-style `config`/`edit`/`set` blocks, following [Fortinet policy syntax](https://docs.fortinet.com/document/fortigate/7.4.6/administration-guide/656084/firewall-policy) | Yes | Handwritten excerpt; no encrypted or complete backup. [Backup formats vary](https://docs.fortinet.com/document/fortigate/7.4.2/administration-guide/702257/configuration-backups). |
+| `sonicwall_cli_demo.txt` | E-CLI `show current-config`-style excerpt, following [SonicWall CLI guide](https://www.sonicwall.com/techdocs/pdf/sonicosx-7-command-line-interface-reference-guide.pdf) | Yes | Illustrative text, not a `.exp` settings export. SonicWall [describes E-CLI copy and cleanup](https://www.sonicwall.com/support/knowledge-base/how-to-copy-a-sonicos-cli-configuration-from-the-command-line/kA1VN0000000LAx0AM). |
+| `unifi_devices_api_demo.json` | API response shaped after [UniFi List Adopted Devices](https://developer.ui.com/network/v10.6.102/getadopteddeviceoverviewpage) | Yes | API response example, not a `.unf` backup or console CSV. Model and firmware values are placeholders. |
+| `crowdstrike_discover_api_demo.json` | API response shaped after [Falcon Discover](https://developer.crowdstrike.com/api-reference/collections/discover/) | Yes | API response example, not a Falcon console CSV. It uses a subset of published fields. |
+| `crowdstrike_spotlight_api_demo.json` | API response shaped after [Falcon Spotlight Vulnerabilities](https://developer.crowdstrike.com/api-reference/collections/spotlight-vulnerabilities/) | Yes | API response example, not a Falcon console CSV. `CVE-2099-99999` is deliberately fictitious; nested `cve`/`host_info` values require qualification against authorized live samples. |
+| `dragos_mapped_assets_demo.csv` and `dragos_mapped_findings_demo.csv` | **Spotlight-defined mapping templates** for a future Dragos import | Yes, as mapping templates only | These are **not Dragos native exports**. No public Dragos CSV schema was established; request [vendor access](https://www.dragos.com/request-a-demo) or authorized customer samples before claiming one. |
+| `nessus_v2_demo.nessus` | Synthetic XML following the [Tenable Nessus v2 file format](https://docs.tenable.com/quick-reference/nessus-file-format/Nessus-File-Format.pdf) | Yes | No scan occurred. The plugin IDs and finding are invented and make no vulnerability claim. |
+| `redacted_cisco_demo.txt` | Cisco-style excerpt with a retained `snmp-server community` directive and `[REDACTED]` value | Yes | Shows that sanitizing a value can preserve a setting's structure. No credential is present. |
+| `unsupported_demo.txt` | Text with no recognized export structure | No | Internal rejection test. |
+| `suspicious_prompt_injection_demo.txt` | Cisco-style banner containing instruction-like text | No | Internal untrusted-content test. Its banner is data, not an instruction. |
+
+These fixtures establish parsing and user flow only. Lab-generated exports and authorized, sanitized customer exports are still needed to qualify each claimed vendor/version and real export path. Public copy should call them **synthetic examples**, never product-certified samples or evidence of a real finding.

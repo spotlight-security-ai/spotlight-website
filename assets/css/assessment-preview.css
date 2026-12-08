@@ -95,13 +95,18 @@
 .preview-delivery > p { font-size: 14px; line-height: 1.55; }
 .preview-delivery form { margin-top: 18px; padding-top: 18px; }
 .preview-delivery .preview-field { margin-bottom: 16px; }
-.preview-share { margin-top: 28px; padding: 22px; border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(255,255,255,.025); }
-.preview-share[hidden] { display: none; }
-.preview-share h4 { font-size: 20px; margin: 10px 0 8px; }
-.preview-share > p { font-size: 14px; line-height: 1.55; }
-.preview-share form { margin-top: 18px; padding-top: 18px; }
-.preview-share select { width: 100%; min-height: 52px; padding: 12px 15px; color: #fff; background: #0b0e29; border: 1px solid rgba(255,255,255,.25); border-radius: 7px; font: inherit; }
-.preview-share select:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+.preview-status[data-status=critical], .preview-status[data-status=high], .preview-status[data-status=fail] { color: #ffc3bf; background: var(--crit-bg); }
+.preview-status[data-status=medium], .preview-status[data-status=partial_identity], .preview-status[data-status=stale], .preview-status[data-status=undated], .preview-status[data-status=source_reported], .preview-status[data-status=reported_by_source] { color: #ffd782; background: var(--warn-bg); }
+.preview-status[data-status=pass], .preview-status[data-status=observed], .preview-status[data-status=reported], .preview-status[data-status=matched] { color: #9de5a8; background: var(--ok-bg); }
+.preview-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.preview-actions .btn { margin: 0; }
+.preview-delivery .preview-privacy a, .preview-privacy a, .report-note a { color: var(--orange); }
+.report-note { margin-top: 18px; font-size: 14px; line-height: 1.55; color: var(--muted); max-width: 700px; }
+.privacy-shell { max-width: 780px; }
+.privacy-shell h2 { font-size: clamp(22px, 2.6vw, 28px); margin: 38px 0 12px; }
+.privacy-shell p, .privacy-shell li { font-size: 16px; line-height: 1.65; color: var(--muted); }
+.privacy-shell ul { padding-left: 22px; margin: 0 0 12px; }
+.privacy-shell li { margin-bottom: 6px; }
 .preview-next { background: radial-gradient(ellipse 55% 90% at 15% 85%, rgba(255,113,48,.10), transparent 85%); }
 .preview-next__grid { display: grid; grid-template-columns: 1.3fr .7fr; gap: 70px; align-items: center; }
 .preview-next h2 { font-size: clamp(30px, 4.2vw, 48px); margin-bottom: 19px; }

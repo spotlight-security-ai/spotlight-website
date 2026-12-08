@@ -1,0 +1,21 @@
+firmware-version "SonicOS 7.0"
+! SPOTLIGHT SYNTHETIC DEMO — illustrative E-CLI excerpt, not a device export.
+interface X0
+    ip-assignment LAN static
+        ip 192.0.2.1
+        netmask 255.255.255.0
+        no gateway
+        exit
+    management https
+    management ssh
+    comment "Demo operations segment"
+    exit
+interface X1
+    ip-assignment WAN static
+        ip 198.51.100.1
+        netmask 255.255.255.0
+        gateway 198.51.100.254
+        exit
+    management http
+    comment "Demo uplink"
+    exit
