@@ -7,7 +7,7 @@ import { analyzeFiles } from '../assets/js/preview-engine.mjs';
 import { RULES } from '../assets/js/preview-report-schema.mjs';
 import { MailError, sendEmail, sendWithSmtp, signAwsRequest } from '../netlify/lib/mailer.mjs';
 import { readConfig } from '../netlify/lib/preview-config.mjs';
-import { CONSENT_TEXT, createPreviewService, guarded, memoryStore } from '../netlify/lib/preview-service.mjs';
+import { CONSENT_TEXT, createPreviewService, guarded, mailboxKey, memoryStore, networkKey } from '../netlify/lib/preview-service.mjs';
 import { leadAlert } from '../netlify/lib/slack.mjs';
 
 const SITE = 'https://spotlightsecurity.ai';
@@ -56,7 +56,7 @@ function harness({ env = ENV, pipedrive = () => null, slackStatus = () => 200 } 
     randomBytes: size => Buffer.alloc(size, (seed += 1)),
     log: (event, fields) => logs.push({ event, ...fields }),
   });
-  return { service, store, emails, calls, clock, logs };
+  return { service, store, emails, calls, clock, logs, fetchImpl };
 }
 
 const lead = (overrides = {}) => ({ name: 'Ava Example', email: 'ava@Example.COM', company: 'Example Utility', audience: 'company', consent: true, report, ...overrides });
@@ -195,10 +195,9 @@ test('a confirmed preview creates one Pipedrive lead and one Slack alert', async
   assert.equal(verified.status, 200);
   const body = await verified.json();
   assert.equal(body.status, 'verified');
-  assert.deepEqual(body.contact, { name: 'Ava Example', company: 'Example Utility', audience: 'company', client_label: '' });
   assert.deepEqual(body.report, report);
   assert.equal(body.expires_at, new Date(START + 24 * 3600_000).toISOString());
-  assert.equal('email' in body.contact, false);
+  assert.equal('contact' in body, false, 'the report page shows no requester-typed contact text');
   const steps = calls.map(call => `${call.method} ${call.host === 'hooks.slack.com' ? 'slack' : call.path}`);
   assert.deepEqual(steps, ['GET /api/v2/persons/search', 'POST /api/v2/persons', 'GET /api/v2/leads/search', 'POST /api/v1/leads', 'POST /api/v1/notes', 'POST slack']);
   assert.equal(calls[0].headers['x-api-token'], ENV.SPOTLIGHT_PREVIEW_PIPEDRIVE_API_TOKEN);
@@ -230,13 +229,13 @@ test('MSP requests carry the client label; existing Pipedrive people and leads a
     return null;
   };
   const { service, emails, calls } = harness({ pipedrive });
-  const response = await service.handleRequest(post('/api/preview/request', lead({ audience: 'msp', client_label: 'East plant' })), CONTEXT);
+  const response = await service.handleRequest(post('/api/preview/request', lead({ audience: 'msp', client_label: 'R&D plant' })), CONTEXT);
   assert.equal(response.status, 202);
-  const body = await (await service.handleVerify(post('/api/preview/verify', { token: tokenOf(emails[0]) }), CONTEXT)).json();
-  assert.equal(body.contact.client_label, 'East plant');
+  assert.equal((await service.handleVerify(post('/api/preview/verify', { token: tokenOf(emails[0]) }), CONTEXT)).status, 200);
+  assert.match(calls.find(call => call.path === '/api/v1/notes').body.content, /Route: MSP, for a client: R&amp;D plant\./, 'Pipedrive notes are HTML, so the label is escaped');
   assert.equal(calls.some(call => call.path === '/api/v2/persons' && call.method === 'POST'), false);
   assert.equal(calls.find(call => call.path === '/api/v1/leads').body.person_id, 55);
-  assert.ok(calls.at(-1).body.blocks[1].fields.some(field => field.text === 'MSP, for a client: East plant'));
+  assert.ok(calls.at(-1).body.blocks[1].fields.some(field => field.text === 'MSP, for a client: R&D plant'));
 });
 
 test('a Pipedrive outage is reported in Slack and retried by maintenance without a second alert', async () => {
@@ -359,4 +358,103 @@ test('Slack alerts keep visitor text out of formatting and mentions', () => {
   const plainValues = alert.blocks[1].fields.filter(field => field.type === 'plain_text').map(field => field.text);
   assert.ok(plainValues.includes('<https://evil.example|Click>'));
   assert.equal(alert.unfurl_links, false);
+});
+
+test('simultaneous requests cannot get past the rate limits', async () => {
+  const { service, emails } = harness();
+  const responses = await Promise.all(Array.from({ length: 30 }, () => service.handleRequest(post('/api/preview/request', lead()), CONTEXT)));
+  assert.equal(responses.filter(response => response.status === 202).length, 3);
+  assert.equal(responses.filter(response => response.status === 429).length, 27);
+  assert.equal(emails.length, 3);
+});
+
+test('address tricks and IPv6 addresses share one limit', async () => {
+  assert.equal(mailboxKey('A.v.A+promo@GoogleMail.com'), 'ava@gmail.com');
+  assert.equal(mailboxKey('ava+1@Example.com'), 'ava@example.com');
+  assert.equal(networkKey('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2::/64');
+  assert.equal(networkKey('2001:0db8::1'), '2001:db8:0:0::/64');
+  assert.equal(networkKey('::ffff:198.51.100.7'), '198.51.100.7');
+  const { service } = harness();
+  const send = (email, ip = '198.51.100.7') => service.handleRequest(post('/api/preview/request', lead({ email })), { ...CONTEXT, ip });
+  for (const email of ['ava+1@example.com', 'ava+2@example.com', 'AVA@example.com']) assert.equal((await send(email)).status, 202);
+  const tagged = await send('ava+4@example.com');
+  assert.equal(tagged.status, 429);
+  assert.deepEqual(await tagged.json(), { error: 'rate_limited', scope: 'email' });
+  for (let index = 0; index < 20; index += 1) assert.equal((await send(`user${index}@other-${index}.example`, `2001:db8:5:6:${index}::1`)).status, 202);
+  const sameNetwork = await send('fresh@another.example', '2001:db8:5:6:ffff::9');
+  assert.deepEqual(await sameNetwork.json(), { error: 'rate_limited', scope: 'ip' }, 'one /64 counts as one network');
+  for (let index = 0; index < 10; index += 1) assert.equal((await send(`person${index}@corp.example`, `203.0.113.${index}`)).status, 202);
+  assert.deepEqual(await (await send('person99@corp.example', '203.0.113.99')).json(), { error: 'rate_limited', scope: 'domain' });
+});
+
+test('contact fields cannot carry links, email addresses or phone numbers', async () => {
+  const { service, emails } = harness();
+  for (const [field, change] of [
+    ['name', { name: 'Spotlight Team www.attacker.example' }],
+    ['company', { company: 'IT desk, call +1 555 010 0199' }],
+    ['company', { company: 'Write to it@attacker.example' }],
+    ['client_label', { audience: 'msp', client_label: 'see hxxp://attacker.example' }],
+  ]) {
+    const response = await service.handleRequest(post('/api/preview/request', lead(change)), CONTEXT);
+    assert.deepEqual(await response.json(), { error: 'invalid_contact', field }, JSON.stringify(change));
+  }
+  assert.equal(emails.length, 0);
+});
+
+test('the off switch pauses Pipedrive and Slack until it is turned back on', async () => {
+  const on = harness();
+  await on.service.handleRequest(post('/api/preview/request', lead()), CONTEXT);
+  const off = createPreviewService({ env: { ...ENV, SPOTLIGHT_PREVIEW_LEADS_ENABLED: 'false' }, store: on.store, fetchImpl: on.fetchImpl, now: () => on.clock.now, log: () => {} });
+  const verified = await off.handleVerify(post('/api/preview/verify', { token: tokenOf(on.emails[0]) }), CONTEXT);
+  assert.equal(verified.status, 200, 'links already sent still open their reports');
+  assert.equal(on.calls.length, 0);
+  on.clock.now += 11 * 60_000;
+  assert.equal((await off.maintain()).retried, 0);
+  assert.equal(on.calls.length, 0);
+  assert.equal((await on.service.maintain()).retried, 1);
+  assert.deepEqual(on.calls.map(call => call.host === 'hooks.slack.com' ? 'slack' : call.path).at(-1), 'slack');
+});
+
+test('a delivery cut short after the link was opened is finished by maintenance', async () => {
+  let hang = true;
+  const h = harness({ pipedrive: () => (hang ? new Promise(() => {}) : null) });
+  await h.service.handleRequest(post('/api/preview/request', lead()), CONTEXT);
+  void h.service.handleVerify(post('/api/preview/verify', { token: tokenOf(h.emails[0]) }), CONTEXT);
+  await new Promise(resolve => setImmediate(resolve));
+  hang = false;
+  h.clock.now += 5 * 60_000;
+  assert.equal((await h.service.maintain()).retried, 0, 'the first open holds a 10-minute reservation');
+  h.clock.now += 6 * 60_000;
+  assert.equal((await h.service.maintain()).retried, 1);
+  const record = [...h.store.entries.values()].find(entry => entry.data.reference).data;
+  assert.equal(record.delivery.pipedrive.status, 'done');
+  assert.equal(record.delivery.slack.status, 'done');
+});
+
+test('a lead still undelivered at the 24-hour mark is handed to the team before deletion', async () => {
+  const h = harness({ pipedrive: () => new Response('{"success":false}', { status: 503 }) });
+  await h.service.handleRequest(post('/api/preview/request', lead()), CONTEXT);
+  h.clock.now += 23.9 * 3600_000;
+  await h.service.handleVerify(post('/api/preview/verify', { token: tokenOf(h.emails[0]) }), CONTEXT);
+  h.clock.now = START + 24 * 3600_000 + 1;
+  assert.equal((await h.service.maintain()).deleted, 1);
+  const alerts = h.calls.filter(call => call.host === 'hooks.slack.com');
+  assert.equal(alerts.length, 2);
+  assert.match(alerts[1].body.text, /Please add it by hand/);
+});
+
+test('a failed Pipedrive note is retried once Pipedrive answers', async () => {
+  let noteFailures = 1;
+  const h = harness({ pipedrive: target => (target.pathname === '/api/v1/notes' && noteFailures-- > 0 ? new Response('{"success":false}', { status: 500 }) : null) });
+  await h.service.handleRequest(post('/api/preview/request', lead()), CONTEXT);
+  await h.service.handleVerify(post('/api/preview/verify', { token: tokenOf(h.emails[0]) }), CONTEXT);
+  h.clock.now += 61_000;
+  assert.equal((await h.service.maintain()).retried, 1);
+  assert.equal(h.calls.filter(call => call.path === '/api/v1/notes').length, 2);
+  assert.equal(h.calls.filter(call => call.host === 'hooks.slack.com').length, 1);
+  assert.equal(h.calls.filter(call => call.path === '/api/v1/leads').length, 1);
+});
+
+test('temporary AWS keys are refused because no session token is configured', () => {
+  assert.ok(readConfig({ ...ENV, SPOTLIGHT_PREVIEW_SES_ACCESS_KEY_ID: 'ASIAIOSFODNN7EXAMPLE' }).problems.includes('SPOTLIGHT_PREVIEW_SES_ACCESS_KEY_ID'));
 });

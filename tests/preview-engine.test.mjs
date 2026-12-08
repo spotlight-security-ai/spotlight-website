@@ -111,7 +111,8 @@ test('unsupported, binary and oversized inputs are reported without findings', (
   assert.equal(wrongType.files[0].status, 'rejected');
   assert.throws(() => run([]), /Choose 1 to 5/);
   assert.throws(() => run(Array.from({ length: 6 }, (_, index) => textFile(`${index}.txt`, 'x'))), /Choose 1 to 5/);
-  assert.throws(() => run([textFile('a.txt', 'x')], { observedAt: '2030-01-01T00:00:00Z' }), /not in the future/);
+  assert.throws(() => run([textFile('a.txt', 'x')], { observedAt: '2030-01-01T00:00:00Z' }), /between January 1, 2000 and now/);
+  assert.throws(() => run([textFile('a.txt', 'x')], { observedAt: '1999-06-01T00:00:00Z' }), /between January 1, 2000 and now/);
 });
 
 test('UTF-16 exports with a byte order mark are decoded', () => {
@@ -241,10 +242,35 @@ test('the server-side normalizer rewrites, drops or refuses tampered content', (
   assert.equal(normalized.status, report.status);
   assert.equal('extra' in normalized, false);
   assert.throws(() => normalizeReport({ ...report, findings: Array.from({ length: 41 }, () => report.findings[0]) }, { now: NOW }), /invalid_report/);
-  assert.throws(() => normalizeReport({ ...report, observed_at: '2030-01-01T00:00:00Z' }, { now: NOW }), /invalid_report/);
+  assert.equal(normalizeReport({ ...report, observed_at: '2030-01-01T00:00:00Z' }, { now: NOW }).observed_at, new Date(NOW).toISOString(), 'a fast visitor clock is clamped to now');
+  assert.throws(() => normalizeReport({ ...report, observed_at: '1999-06-01T00:00:00Z' }, { now: NOW }), /invalid_report/);
   assert.throws(() => normalizeReport({ ...report, files: [] }, { now: NOW }), /invalid_report/);
   assert.throws(() => normalizeReport({ ...report, schema_version: 2 }, { now: NOW }), /invalid_report/);
   assert.throws(() => normalizeReport('report', { now: NOW }), /invalid_report/);
+});
+
+test('crafted files cannot make the engine work in quadratic or exponential time', () => {
+  const cases = {
+    'comments before the Nessus root': `<?xml version="1.0"?>${'<!---->'.repeat(60)}<NessusClientData_v2><Report></Report></NessusClientData_v2>`,
+    'blank lines before a FortiOS marker': `${'\n'.repeat(200_000)}x`,
+    'one long token after set': `set ${'a'.repeat(200_000)}`,
+    'unclosed report hosts': `<NessusClientData_v2>${'<ReportHost name="a">'.repeat(20_000)}`,
+    'unclosed CVE children': `<NessusClientData_v2><Report><ReportHost name="h"><ReportItem severity="3" pluginID="1" pluginName="x">${'<cve>'.repeat(20_000)}</ReportItem></ReportHost></Report></NessusClientData_v2>`,
+    'long attribute names': `<NessusClientData_v2><Report><ReportHost ${'a'.repeat(200_000)}></ReportHost></Report></NessusClientData_v2>`,
+  };
+  for (const [label, text] of Object.entries(cases)) {
+    const started = performance.now();
+    run([textFile(label.includes('Nessus') || label.includes('CVE') || label.includes('hosts') || label.includes('attribute') ? 'scan.nessus' : 'big.txt', text)]);
+    assert.ok(performance.now() - started < 1_500, `${label} took ${Math.round(performance.now() - started)} ms`);
+  }
+});
+
+test('report text loses links, email addresses and every invisible format character', () => {
+  assert.equal(cleanText('Sign in at https://login.attacker.example/verify now'), 'Sign in at [link removed] now');
+  assert.equal(cleanText('see www.attacker.example or mail help@attacker.example'), 'see [link removed] or mail [email removed]');
+  const isolates = [0x2066, 0x2067, 0x2068, 0x2069, 0x061c, 0x00ad, 0x200b, 0xfeff].map(code => String.fromCharCode(code)).join('');
+  assert.equal(cleanText(`a${isolates}b`), 'a b');
+  assert.equal(cleanText('Version 1.2.3 on 192.0.2.10 port 443'), 'Version 1.2.3 on 192.0.2.10 port 443');
 });
 
 test('display text cleaning removes credentials, controls and direction overrides', () => {

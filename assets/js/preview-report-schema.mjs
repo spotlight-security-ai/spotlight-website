@@ -11,6 +11,7 @@ export const ENGINE_VERSION = 'website-preview-1';
 export const SEVERITIES = ['low', 'medium', 'high', 'critical'];
 export const LIMITS = Object.freeze({ files: 5, devices: 30, findings: 40, advisories: 40, coverage: 60, limitations: 12 });
 export const STALE_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+export const EARLIEST_OBSERVED_AT = Date.UTC(2000, 0, 1);
 
 // Spotlight's own checks. Cisco IOS and FortiOS rules are the Sentinel
 // intelligence rules; the SonicWall rules port sentinel.vendors.sonicwall.detect.
@@ -172,23 +173,33 @@ const ADVISORY_SOURCES = new Set(['Nessus v2', 'CrowdStrike Spotlight API']);
 const CVE = /^CVE-\d{4}-\d{4,7}$/;
 
 const SECRET_WORDS = 'password|passwd|passphrase|secret|community|token|authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|pre[_-]?shared[_-]?key|shared[_-]?secret|psk';
-const ASSIGNMENT = new RegExp(`\\b(${SECRET_WORDS})\\b(["']?\\s*[:=]\\s*)(["']?)[^\\s,;"'<>]+`, 'gi');
-// C0/C1 controls, zero-width characters and bidirectional overrides.
-const charRange = (from, to) => `${String.fromCharCode(from)}-${String.fromCharCode(to)}`;
-const INVISIBLE = new RegExp(`[${charRange(0x00, 0x1f)}${charRange(0x7f, 0x9f)}${charRange(0x200b, 0x200f)}${charRange(0x2028, 0x202e)}${charRange(0x2060, 0x2064)}${String.fromCharCode(0xfeff)}]`, 'g');
+const ASSIGNMENT = new RegExp(`\\b(${SECRET_WORDS})\\b(["']?[ \\t]*[:=][ \\t]*)(["']?)[^\\s,;"'<>]+`, 'gi');
+// Control and format characters (zero-width, soft hyphen, bidirectional overrides and isolates) and line separators.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+// Text in a report can come from a visitor's files. Links and email addresses are removed so a
+// report link cannot be used to put someone else's contact details on a Spotlight page.
+const LINK = /\b(?:[a-z][a-z0-9+.-]{1,15}:\/\/|www\.)[^\s<>"']+/gi;
+const EMAIL_ADDRESS = /[^\s@<>()"',;:]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+/gi;
 
 /** Remove credentials written as assignments, private keys and authorization headers. */
 export function redactSecrets(value) {
   return String(value)
     .replace(/-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*PRIVATE KEY-----|$)/g, '[private key redacted]')
-    .replace(/\bauthorization\s*[:=][^\r\n]*/gi, 'authorization=[redacted]')
+    .replace(/\bauthorization[ \t]*[:=][^\r\n]*/gi, 'authorization=[redacted]')
     .replace(ASSIGNMENT, '$1=[redacted]');
 }
 
-/** Bound display text: redact secrets, drop invisible characters, collapse whitespace. */
+/** Bound display text: redact secrets and links, drop invisible characters, collapse whitespace. */
 export function cleanText(value, limit = 160) {
   if (typeof value !== 'string' && typeof value !== 'number') return '';
-  const text = redactSecrets(value).replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
+  // Only `limit` characters survive, so bound the regex work on large inputs first.
+  const bounded = String(value).slice(0, Math.max(limit * 4, 1024));
+  const text = redactSecrets(bounded)
+    .replace(INVISIBLE, ' ')
+    .replace(LINK, '[link removed]')
+    .replace(EMAIL_ADDRESS, '[email removed]')
+    .replace(/\s+/g, ' ')
+    .trim();
   return text.length > limit ? `${text.slice(0, limit - 1).trimEnd()}…` : text;
 }
 
@@ -241,8 +252,9 @@ function bounded(value, max) {
 function normalizeObservedAt(value, now) {
   if (value === null || value === undefined || value === '') return null;
   const parsed = typeof value === 'string' && value.length <= 40 ? Date.parse(value) : Number.NaN;
-  if (!Number.isFinite(parsed) || parsed > now + 5 * 60 * 1000 || parsed < Date.UTC(2000, 0, 1)) throw new Error('invalid_report');
-  return new Date(parsed).toISOString();
+  if (!Number.isFinite(parsed) || parsed < EARLIEST_OBSERVED_AT) throw new Error('invalid_report');
+  // The visitor's clock may run ahead of the server's: a collection time "in the future" means now.
+  return new Date(Math.min(parsed, now)).toISOString();
 }
 
 function normalizeFile(file) {

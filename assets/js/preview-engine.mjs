@@ -8,7 +8,7 @@
 
 import { canonicalMake } from './preview-catalog.mjs';
 import {
-  ENGINE_VERSION, LIMITATION_TEXT, LIMITS, RECOMMENDATIONS, RULES, SCHEMA_VERSION, SEVERITIES,
+  EARLIEST_OBSERVED_AT, ENGINE_VERSION, LIMITATION_TEXT, LIMITS, RECOMMENDATIONS, RULES, SCHEMA_VERSION, SEVERITIES,
   cleanFileName, cleanText, evidenceStatus, reportStatus, reportSummary, stableId,
 } from './preview-report-schema.mjs';
 
@@ -64,11 +64,11 @@ function redacted(value) {
 /** Kinds of credential that appear to be present. Used only for a local notice. */
 export function secretWarnings(content) {
   const warnings = new Set();
-  if (/-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/i.test(content)) warnings.add('private key');
-  if (/\bAuthorization\s*:\s*Bearer\s+\S+/i.test(content)) warnings.add('bearer token');
-  const assignments = /\b(password|passwd|passphrase|secret|community|authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|pre[_-]?shared[_-]?key|shared[_-]?secret|psk|token)\b["']?\s*(?:=|:)\s*["']?([^\s,;"']+)/gi;
+  if (/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----/i.test(content)) warnings.add('private key');
+  if (/\bAuthorization[ \t]*:[ \t]*Bearer[ \t]+\S/i.test(content)) warnings.add('bearer token');
+  const assignments = /\b(password|passwd|passphrase|secret|community|authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|pre[_-]?shared[_-]?key|shared[_-]?secret|psk|token)\b["']?[ \t]*[=:][ \t]*["']?([^\s,;"']+)/gi;
   for (const match of content.matchAll(assignments)) if (!redacted(match[2])) warnings.add('password or key');
-  const commands = /(?:^|\n)[ \t]*(?:enable[ \t]+(?:secret|password)|username[ \t]+\S+(?:[ \t]+\S+){0,3}?[ \t]+(?:password|secret)|snmp-server[ \t]+community|set[ \t]+(?:psksecret|secret)|set[ \t]+\S*passw\S*)[ \t]+(?:\d[ \t]+)?(\S+)/gi;
+  const commands = /(?:^|\n)[ \t]*(?:enable[ \t]+(?:secret|password)|username[ \t]+\S+(?:[ \t]+\S+){0,3}?[ \t]+(?:password|secret)|snmp-server[ \t]+community|set[ \t]+(?:psksecret|secret)|set[ \t]+(?=\S*passw)\S+)[ \t]+(?:\d[ \t]+)?(\S+)/gi;
   for (const match of content.matchAll(commands)) if (!redacted(match[1])) warnings.add('password or key');
   return [...warnings];
 }
@@ -94,27 +94,108 @@ function percentDecode(value) {
   return new TextDecoder('utf-8').decode(new Uint8Array(bytes));
 }
 
+// XML helpers for Nessus files. Everything below scans with indexOf, never with open-ended
+// regular expressions, so crafted files cannot make the browser work in quadratic time.
+
+function stripCdata(value) {
+  let out = '';
+  let index = 0;
+  for (;;) {
+    const start = value.indexOf('<![CDATA[', index);
+    const end = start < 0 ? -1 : value.indexOf(']]>', start + 9);
+    if (start < 0 || end < 0) return out + value.slice(index);
+    out += value.slice(index, start) + value.slice(start + 9, end);
+    index = end + 3;
+  }
+}
+
 function decodeXml(value) {
-  return value
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(lt|gt|amp|quot|apos));/gi, (match, dec, hex, name) => {
-      if (name) return { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[name.toLowerCase()];
-      const code = dec ? Number(dec) : Number.parseInt(hex, 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-    });
+  return stripCdata(value).replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(lt|gt|amp|quot|apos));/gi, (match, dec, hex, name) => {
+    if (name) return { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }[name.toLowerCase()];
+    const code = dec ? Number(dec) : Number.parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+  });
 }
 
 function xmlAttributes(source) {
   const attributes = {};
-  for (const match of source.matchAll(/([A-Za-z_:][-A-Za-z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+  for (const match of source.slice(0, 4096).matchAll(/([A-Za-z_:][-A-Za-z0-9_:.]{0,63})[ \t\r\n]{0,8}=[ \t\r\n]{0,8}(?:"([^"]{0,2048})"|'([^']{0,2048})')/g)) {
     attributes[match[1]] = decodeXml(match[2] ?? match[3] ?? '');
   }
   return attributes;
 }
 
-function xmlChildren(body, tag) {
-  const pattern = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'g');
-  return [...body.matchAll(pattern)].map(match => decodeXml(match[1]).trim());
+/** End of a start tag, ignoring '>' inside quoted attribute values; -1 if the tag never closes. */
+function tagEnd(text, from) {
+  let quote = '';
+  for (let index = from; index < text.length; index += 1) {
+    const char = text[index];
+    if (quote) {
+      if (char === quote) quote = '';
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === '>') return index;
+  }
+  return -1;
+}
+
+/** Elements named `tag` in order: { attributes, body }. Stops at the first unclosed element. */
+function xmlElements(text, tag, limit) {
+  const open = `<${tag}`;
+  const close = `</${tag}>`;
+  const found = [];
+  let total = 0;
+  let index = 0;
+  for (;;) {
+    const start = text.indexOf(open, index);
+    if (start < 0) break;
+    const next = text[start + open.length] ?? '';
+    if (next !== '>' && next !== '/' && next !== ' ' && next !== '\t' && next !== '\r' && next !== '\n') {
+      index = start + open.length;
+      continue;
+    }
+    const end = tagEnd(text, start + open.length);
+    if (end < 0) break;
+    const selfClosing = text[end - 1] === '/';
+    let body = '';
+    let after = end + 1;
+    if (!selfClosing) {
+      const closeAt = text.indexOf(close, end + 1);
+      if (closeAt < 0) break;
+      body = text.slice(end + 1, closeAt);
+      after = closeAt + close.length;
+    }
+    total += 1;
+    if (found.length < limit) found.push({ attributes: text.slice(start + open.length, selfClosing ? end - 1 : end), body });
+    index = after;
+  }
+  return { found, total };
+}
+
+function xmlChildren(body, tag, limit = 50) {
+  return xmlElements(body, tag, limit).found.map(element => decodeXml(element.body).trim());
+}
+
+/** True when the document element is NessusClientData_v2 (after an XML declaration and comments). */
+function isNessusDocument(text) {
+  let index = 0;
+  const skipSpace = () => {
+    while (index < text.length && ' \t\r\n'.includes(text[index])) index += 1;
+  };
+  skipSpace();
+  if (text.startsWith('<?xml', index)) {
+    const end = text.indexOf('?>', index);
+    if (end < 0) return false;
+    index = end + 2;
+    skipSpace();
+  }
+  while (text.startsWith('<!--', index)) {
+    const end = text.indexOf('-->', index + 4);
+    if (end < 0) return false;
+    index = end + 3;
+    skipSpace();
+  }
+  const marker = '<NessusClientData_v2';
+  return text.startsWith(marker, index) && ' \t\r\n>'.includes(text[index + marker.length] ?? '');
 }
 
 /** Minimal RFC 4180 reader: quoted fields, escaped quotes, embedded newlines. */
@@ -405,16 +486,15 @@ function parseNessus(result, context, name, text) {
     return false;
   }
   if (/<!DOCTYPE|<!ENTITY/i.test(text)) return false;
-  if (!/^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<NessusClientData_v2[\s>]/.test(text)) return false;
-  const hosts = [...text.matchAll(/<ReportHost\b([^>]*)>([\s\S]*?)<\/ReportHost>/g)];
-  if (hosts.length > MAX_NESSUS_HOSTS) result.limitations.push(LIMITATION_TEXT.nessus_hosts);
+  if (!isNessusDocument(text)) return false;
+  const hosts = xmlElements(text, 'ReportHost', MAX_NESSUS_HOSTS);
+  if (hosts.total > MAX_NESSUS_HOSTS) result.limitations.push(LIMITATION_TEXT.nessus_hosts);
   const ranks = ['low', 'medium', 'high', 'critical'];
-  for (const [, hostAttributes, body] of hosts.slice(0, MAX_NESSUS_HOSTS)) {
+  for (const { attributes: hostAttributes, body } of hosts.found) {
     const host = cleanText(xmlAttributes(hostAttributes).name || '', 120);
     if (!host) continue;
     const merged = new Map();
-    const items = [...body.matchAll(/<ReportItem\b([^>]*?)(?:\/>|>([\s\S]*?)<\/ReportItem>)/g)].slice(0, MAX_NESSUS_ITEMS);
-    for (const [, itemAttributes, itemBody = ''] of items) {
+    for (const { attributes: itemAttributes, body: itemBody } of xmlElements(body, 'ReportItem', MAX_NESSUS_ITEMS).found) {
       const attributes = xmlAttributes(itemAttributes);
       const severity = { 1: 'low', 2: 'medium', 3: 'high', 4: 'critical' }[attributes.severity];
       if (!severity) continue;
@@ -539,7 +619,7 @@ const RECOGNIZERS = [
   { format: 'cisco_asa.running_config', vendor: 'Cisco', label: 'Cisco ASA running configuration', test: text => /^ASA Version \d/m.test(text) },
   { format: 'cisco_config.nxos', vendor: 'Cisco', label: 'Cisco NX-OS configuration', test: text => /^feature \S+/m.test(text) && /^(?:version \d|!Command: show running-config|hostname \S+)/m.test(text) },
   { format: 'cisco_config.ios', vendor: 'Cisco', label: 'Cisco IOS configuration', test: text => /^hostname \S+/m.test(text) && /^(?:version \d+\.\d+|interface \S+|line (?:con|vty) )/m.test(text) },
-  { format: 'fortigate.config', vendor: 'Fortinet', label: 'FortiGate configuration', test: text => /^#config-version=F/m.test(text) || /^\s*config system (?:global|interface)\b/m.test(text) },
+  { format: 'fortigate.config', vendor: 'Fortinet', label: 'FortiGate configuration', test: text => /^#config-version=F/m.test(text) || /^[ \t]*config system (?:global|interface)\b/m.test(text) },
   { format: 'panos.config_xml', vendor: 'Palo Alto', label: 'Palo Alto PAN-OS configuration (XML)', test: text => /<config\b[^>]*\bversion="[^"]+"/.test(text) && /<(?:devices|deviceconfig|mgt-config)>/.test(text) },
   { format: 'panos.config_set', vendor: 'Palo Alto', label: 'Palo Alto PAN-OS configuration (set commands)', test: text => /^set deviceconfig system /m.test(text) },
   { format: 'junos.config_set', vendor: 'Juniper', label: 'Juniper Junos configuration (set commands)', test: text => /^set (?:system|interfaces|security|protocols|routing-options|snmp|vlans) /m.test(text) && /^set interfaces (?:ge|xe|et|fxp|em|irb|lo|vlan|ae|me)[-.\d]/m.test(text) },
@@ -554,8 +634,8 @@ const RECOGNIZERS = [
   { format: 'checkpoint.config', vendor: 'Check Point', label: 'Check Point Gaia configuration', test: text => [/^set hostname \S+/m, /^set interface \S+ (?:ipv4-address|state|comments|link-speed) /m, /^set static-route /m, /^add allowed-client /m].filter(pattern => pattern.test(text)).length >= 2 },
   { format: 'aruba_cx.config', vendor: 'Aruba', label: 'Aruba CX configuration', test: text => /^!Version ArubaOS-CX/m.test(text) },
   { format: 'arubaos_switch.config', vendor: 'Aruba', label: 'ArubaOS-Switch configuration', test: text => /^; \S+ Configuration Editor; Created on release #/m.test(text) },
-  { format: 'h3c.config', vendor: 'H3C', label: 'H3C Comware configuration', test: text => /^\s*sysname \S+/m.test(text) && /^ ?version \d+\.\d+\.\d+, (?:ESS|Release)/m.test(text) },
-  { format: 'huawei.config', vendor: 'Huawei', label: 'Huawei VRP configuration', test: text => /^\s*sysname \S+/m.test(text) && /!Software Version V\d{3}R/.test(text) },
+  { format: 'h3c.config', vendor: 'H3C', label: 'H3C Comware configuration', test: text => /^[ \t]*sysname \S+/m.test(text) && /^ ?version \d+\.\d+\.\d+, (?:ESS|Release)/m.test(text) },
+  { format: 'huawei.config', vendor: 'Huawei', label: 'Huawei VRP configuration', test: text => /^[ \t]*sysname \S+/m.test(text) && /!Software Version V\d{3}R/.test(text) },
   { format: 'nmap.xml', vendor: '', label: 'Nmap scan (XML)', test: text => /<nmaprun\b/.test(text) },
 ];
 
@@ -566,7 +646,7 @@ function recognize(result, name, text, preset) {
   const found = preset ? [{ format: preset, vendor: 'Ubiquiti' }] : RECOGNIZERS.filter(item => item.test(head)).slice(0, 1);
   for (const item of found) {
     if (item.vendor) {
-      const hostname = /^\s*(?:hostname|sysname|set (?:system )?host-?name)\s+"?([^\s"]{1,63})/m.exec(head);
+      const hostname = /^[ \t]*(?:hostname|sysname|set (?:system )?host-?name)[ \t]+"?([^\s"]{1,63})/m.exec(head);
       addDevice(result, { make: item.vendor, name: hostname ? hostname[1] : '', source: name, identity: hostname ? hostname[1] : item.format });
     }
   }
@@ -595,8 +675,8 @@ function analyzeOne(result, context, file) {
   else if (suffix === '.json') ({ kind, format: preset = null } = parseJson(result, name, text));
   else if (suffix === '.csv' || suffix === '.tsv') kind = parseMappedCsv(result, context, name, text, suffix === '.tsv' ? '\t' : ',');
   if (!kind && !nessus) {
-    if (/^\s*config system (?:global|interface)\b/m.test(text) && parseConfig(result, context, name, text, 'fortios')) kind = 'fortios';
-    else if (/^hostname\s+\S+/m.test(text) && /^\s*(?:interface|line vty|ip http|snmp-server)\b/m.test(text) && parseConfig(result, context, name, text, 'cisco_ios')) kind = 'cisco_ios';
+    if (/^[ \t]*config system (?:global|interface)\b/m.test(text) && parseConfig(result, context, name, text, 'fortios')) kind = 'fortios';
+    else if (/^hostname[ \t]+\S/m.test(text) && /^[ \t]*(?:interface|line vty|ip http|snmp-server)\b/m.test(text) && parseConfig(result, context, name, text, 'cisco_ios')) kind = 'cisco_ios';
     else if ((text.slice(0, 1000).includes('firmware-version "SonicOS') || text.slice(0, 1000).includes('interface X0')) && parseSonicwallCli(result, context, name, text)) kind = 'sonicwall_cli';
     else if (suffix === '.exp' && parseSonicwallExp(result, context, name, text)) kind = 'sonicwall_exp';
   }
@@ -616,8 +696,9 @@ function analyzeOne(result, context, file) {
 export function analyzeFiles(files, { observedAt = null, now = Date.now() } = {}) {
   if (!Array.isArray(files) || files.length < 1 || files.length > MAX_FILES) throw new Error(`Choose 1 to ${MAX_FILES} files.`);
   if (files.reduce((total, file) => total + (file?.bytes?.length || 0), 0) > MAX_TOTAL_BYTES) throw new Error('The files exceed the combined 20 MiB limit.');
-  if (observedAt !== null && (typeof observedAt !== 'string' || !Number.isFinite(Date.parse(observedAt)) || Date.parse(observedAt) > now + 5 * 60 * 1000)) {
-    throw new Error('Enter a valid collection time that is not in the future, or leave it blank.');
+  const observed = typeof observedAt === 'string' ? Date.parse(observedAt) : Number.NaN;
+  if (observedAt !== null && (!Number.isFinite(observed) || observed > now + 5 * 60 * 1000 || observed < EARLIEST_OBSERVED_AT)) {
+    throw new Error('Enter a collection time between January 1, 2000 and now, or leave it blank.');
   }
   const context = { observedAt: observedAt ? new Date(Date.parse(observedAt)).toISOString() : null, now, notices: [] };
   const result = {
@@ -648,9 +729,9 @@ export function analyzeFiles(files, { observedAt = null, now = Date.now() } = {}
   return { report: result, notices: context.notices };
 }
 
-/** Browser helper: read File objects locally, then analyze them. */
-export async function analyzeFileList(fileList, options = {}) {
+/** Browser helper: read File objects into memory. Nothing leaves the browser. */
+export async function readFiles(fileList) {
   const files = [];
   for (const file of Array.from(fileList || [])) files.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
-  return analyzeFiles(files, options);
+  return files;
 }

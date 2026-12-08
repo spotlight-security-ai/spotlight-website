@@ -37,11 +37,12 @@ test('file selection enforces text formats, count, size, and aggregate limit', (
   assert.throws(() => validateFiles(Array.from({ length: 5 }, (_, i) => file(`${i}.txt`, 5 * 1024 * 1024))), /20 MiB/);
 });
 
-test('collection time is optional but cannot be invalid or in the future', () => {
+test('collection time is optional but must fall between 2000 and now', () => {
   assert.equal(observedAtIso(''), '');
   assert.equal(observedAtIso('2026-11-20T10:00', Date.parse('2026-11-21T12:00:00Z')).endsWith('Z'), true);
-  assert.throws(() => observedAtIso('not-a-date'), /valid collection time/);
-  assert.throws(() => observedAtIso('2030-01-01T10:00', Date.parse('2026-11-21T12:00:00Z')), /not in the future/);
+  assert.throws(() => observedAtIso('not-a-date'), /between January 1, 2000 and now/);
+  assert.throws(() => observedAtIso('2030-01-01T10:00', Date.parse('2026-11-21T12:00:00Z')), /between January 1, 2000 and now/);
+  assert.throws(() => observedAtIso('1999-12-31T10:00', Date.parse('2026-11-21T12:00:00Z')), /between January 1, 2000 and now/);
 });
 
 test('response validation fails closed on missing core fields', () => {
@@ -71,7 +72,9 @@ test('lead requires a report, a valid contact and explicit consent', () => {
 test('email and verification responses map to clear messages', () => {
   assert.match(verificationMessage('verification_sent'), /sales@spotlightsecurity\.ai/);
   assert.throws(() => verificationMessage('unexpected'), /could not be confirmed/);
-  assert.match(apiErrorMessage('lead', 429), /try again in an hour/);
+  assert.match(apiErrorMessage('lead', 429, { scope: 'email' }), /This email address .* try again in an hour/);
+  assert.match(apiErrorMessage('lead', 429, { scope: 'site' }), /try again tomorrow/);
+  assert.match(apiErrorMessage('lead', 429), /Too many report requests right now/);
   assert.match(apiErrorMessage('lead', 400, { error: 'invalid_contact' }), /Check your name/);
   assert.match(apiErrorMessage('lead', 503), /unavailable right now/);
   assert.match(apiErrorMessage('verify', 404), /invalid or has expired/);
@@ -110,6 +113,9 @@ test('page copy matches the browser-only design and links the privacy notice', (
   assert.match(preview, /never leave this computer/);
   assert.match(preview, /href="preview-privacy\.html"/);
   assert.match(report, /href="preview-privacy\.html"/);
+  assert.match(report, /id="report-open-button"/, 'the report waits for a click so link scanners do not confirm the address');
+  assert.match(report, /never ask you to sign in, pay, or call a number/);
+  assert.doesNotMatch(report, /report-contact/);
   const consent = preview.match(/<input id="lead-consent"[^>]*\/><span>([^<]+)<\/span>/)[1];
   assert.ok(service.includes(`'${consent}'`), 'the stored consent text matches the checkbox text');
   const privacy = read('preview-privacy.html');
@@ -134,13 +140,14 @@ test('static preview activation, CI, scoped CSP and served folders fail closed',
   for (const policy of policies) {
     assert.match(policy, /default-src 'none'/);
     assert.match(policy, /connect-src 'self'/);
+    assert.match(policy, /worker-src 'self'/);
     assert.match(policy, /object-src 'none'/);
     assert.match(policy, /base-uri 'none'/);
     assert.match(policy, /form-action 'none'/);
     assert.match(policy, /frame-ancestors 'none'/);
     assert.doesNotMatch(policy, /unsafe-inline|\*/);
   }
-  for (const folder of ['netlify', 'node_modules', 'tests', 'tools']) {
+  for (const folder of ['netlify', 'node_modules', 'tests', 'tools', 'docs']) {
     assert.match(netlify, new RegExp(`from = "/${folder}/\\*"\\s+to = "/404\\.html"\\s+status = 404\\s+force = true`));
   }
   assert.match(netlify, /NPM_FLAGS = "--ignore-scripts/);

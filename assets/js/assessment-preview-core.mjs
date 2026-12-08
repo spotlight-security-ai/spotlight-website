@@ -2,6 +2,7 @@
 
 export { ALLOWED_SUFFIXES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from './preview-engine.mjs';
 import { ALLOWED_SUFFIXES, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES } from './preview-engine.mjs';
+import { EARLIEST_OBSERVED_AT } from './preview-report-schema.mjs';
 
 // Same-origin Netlify functions; the page's CSP allows connect-src 'self' only.
 export const API = Object.freeze({
@@ -34,8 +35,8 @@ export function validateFiles(input) {
 export function observedAtIso(localValue, nowMs = Date.now()) {
   if (!localValue) return '';
   const parsed = new Date(localValue);
-  if (Number.isNaN(parsed.getTime()) || parsed.getTime() > nowMs + 5 * 60 * 1000) {
-    throw new Error('Enter a valid collection time that is not in the future, or leave it blank.');
+  if (Number.isNaN(parsed.getTime()) || parsed.getTime() > nowMs + 5 * 60 * 1000 || parsed.getTime() < EARLIEST_OBSERVED_AT) {
+    throw new Error('Enter a collection time between January 1, 2000 and now, or leave it blank.');
   }
   return parsed.toISOString();
 }
@@ -92,7 +93,14 @@ export function apiErrorMessage(purpose, status, body = {}) {
     if (status === 404) return 'This report link is invalid or has expired. Start a new preview to request another.';
     return 'The report could not be opened right now. Please try the link again in a few minutes.';
   }
-  if (status === 429) return 'Too many report requests from this address or network. Please try again in an hour.';
+  if (status === 429) {
+    return {
+      email: 'This email address has asked for several reports in the last hour. Please try again in an hour.',
+      ip: 'Too many report requests from your network. Please try again in an hour.',
+      domain: 'Too many report requests for this email domain right now. Please try again in an hour.',
+      site: 'We have sent the most report links we can for today. Please try again tomorrow, or email sales@spotlightsecurity.ai.',
+    }[body.scope] || 'Too many report requests right now. Please try again later.';
+  }
   if (status === 400 && body.error === 'invalid_contact') return 'Check your name, work email, organization, and consent, then try again.';
   if (status === 400 || status === 413) return 'This report could not be sent. Run the preview again, then request the email.';
   if (status === 403) return 'Email reports can only be requested from spotlightsecurity.ai.';

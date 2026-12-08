@@ -2,7 +2,7 @@ import {
   API, SAMPLE_FILES, apiErrorMessage, buildLeadPayload, observedAtIso, validateFiles, validateResponse, verificationMessage,
 } from './assessment-preview-core.mjs';
 import { deviceLookup } from './preview-catalog.mjs';
-import { analyzeFileList, analyzeFiles } from './preview-engine.mjs';
+import { analyzeFiles, readFiles } from './preview-engine.mjs';
 import { CHECK_LABELS, FORMAT_LABELS, STATUS_LABELS } from './preview-report-schema.mjs';
 
 const byId = id => document.getElementById(id);
@@ -178,6 +178,43 @@ export function renderPreview(payload, target = byId('preview-results'), options
   plainList(target, 'Limits of this preview', payload.limitations, groupLevel);
 }
 
+const ANALYSIS_TIMEOUT_MS = 30_000;
+
+/** Run the engine in a worker with a time limit; fall back to the page if workers are unavailable. */
+function analyzeInWorker(files, options) {
+  let worker;
+  try {
+    worker = new Worker(new URL('./preview-worker.mjs', import.meta.url), { type: 'module' });
+  } catch {
+    return Promise.resolve().then(() => analyzeFiles(files, options));
+  }
+  return new Promise((resolve, reject) => {
+    let started = false;
+    const finish = () => {
+      window.clearTimeout(timer);
+      worker.terminate();
+    };
+    const timer = window.setTimeout(() => {
+      finish();
+      reject(new Error('These files took too long to check. Try fewer or smaller files.'));
+    }, ANALYSIS_TIMEOUT_MS);
+    worker.addEventListener('message', event => {
+      started = true;
+      finish();
+      if (event.data?.ok) resolve(event.data.result);
+      else reject(new Error(event.data?.message || 'The files could not be checked.'));
+    });
+    worker.addEventListener('error', event => {
+      event.preventDefault();
+      finish();
+      if (started) reject(new Error('The files could not be checked.'));
+      else Promise.resolve().then(() => analyzeFiles(files, options)).then(resolve, reject);
+    });
+    // Copied, not transferred, so the page can still fall back if the worker cannot start.
+    worker.postMessage({ files, options });
+  });
+}
+
 export async function fetchJson(url, options = {}, purpose = 'lead') {
   let response;
   try {
@@ -292,7 +329,7 @@ if (lookupForm) {
       errorField = byId('observed-at');
       const observedAt = observedAtIso(byId('observed-at').value) || null;
       errorField = fileInput;
-      const { report, notices } = await analyzeFileList(files, { observedAt });
+      const { report, notices } = await analyzeInWorker(await readFiles(files), { observedAt });
       await showReport(report, notices);
     } catch (error) {
       message('preview-message', error instanceof Error ? error.message : 'Configuration preview failed.', 'error');
@@ -324,7 +361,7 @@ if (lookupForm) {
         add(item, 'span', '', 'synthetic sample');
         listElement.appendChild(item);
       }
-      const { report, notices } = analyzeFiles(files, { observedAt: null });
+      const { report, notices } = await analyzeInWorker(files, { observedAt: null });
       await showReport(report, notices);
     } catch (error) {
       message('preview-message', error instanceof Error ? error.message : 'The sample could not be loaded.', 'error');

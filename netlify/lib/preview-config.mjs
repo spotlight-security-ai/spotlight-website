@@ -63,7 +63,8 @@ export function readConfig(env = {}) {
   if (!validEmail(from)) problem(ENV.from);
   if (config.email.transport === 'ses') {
     if (!/^[a-z]{2}(?:-[a-z]+)+-\d$/.test(config.email.ses.region)) problem(ENV.sesRegion);
-    if (!/^(?:AKIA|ASIA)[A-Z0-9]{12,124}$/.test(config.email.ses.accessKeyId)) problem(ENV.sesKeyId);
+    // Long-term IAM user keys only: temporary (ASIA...) keys would also need a session token.
+    if (!/^AKIA[A-Z0-9]{16}$/.test(config.email.ses.accessKeyId)) problem(ENV.sesKeyId);
     if (config.email.ses.secretAccessKey.length < 20) problem(ENV.sesSecret);
   } else if (config.email.transport === 'google') {
     if (!validEmail(config.email.smtp.username)) problem(ENV.smtpUsername);

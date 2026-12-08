@@ -23,7 +23,7 @@ const TYPES = {
 
 const toml = await readFile(join(ROOT, 'netlify.toml'), 'utf8');
 const policies = [...toml.matchAll(/for = "\/(assessment-[a-z]+)\*"[\s\S]*?Content-Security-Policy = "([^"]+)"/g)].map(match => [match[1], match[2]]);
-const BLOCKED = /^\/(?:netlify|node_modules|tests|tools)\//;
+const BLOCKED = /^\/(?:netlify|node_modules|tests|tools|docs)\//;
 
 const outbox = { emails: [], deliveries: [] };
 const store = memoryStore();

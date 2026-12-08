@@ -48,7 +48,7 @@ export function manualFollowUpAlert(lead) {
   };
 }
 
-export async function postSlack(settings, message, { fetchImpl = fetch } = {}) {
+export async function postSlack(settings, message, { fetchImpl = fetch, timeout } = {}) {
   let response;
   try {
     response = await fetchImpl(settings.webhookUrl, {
@@ -56,10 +56,10 @@ export async function postSlack(settings, message, { fetchImpl = fetch } = {}) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(message),
       redirect: 'error',
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(typeof timeout === 'function' ? timeout() : timeout ?? 8_000),
     });
-  } catch {
-    throw new SlackError('slack_unreachable');
+  } catch (error) {
+    throw error?.code === 'deadline' ? error : new SlackError('slack_unreachable');
   }
   await response.body?.cancel().catch(() => {});
   if (!response.ok) throw new SlackError(`slack_${response.status}`);
