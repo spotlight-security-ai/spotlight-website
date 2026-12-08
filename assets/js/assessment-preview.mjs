@@ -181,7 +181,8 @@ export function renderPreview(payload, target = byId('preview-results'), options
 export async function fetchJson(url, options = {}, purpose = 'lead') {
   let response;
   try {
-    response = await fetch(url, { ...options, credentials: 'omit', signal: AbortSignal.timeout(45_000) });
+    // Same-origin only. Netlify's deploy-preview login uses a cookie, so 'omit' would block testing.
+    response = await fetch(url, { ...options, credentials: 'same-origin', signal: AbortSignal.timeout(45_000) });
   } catch (error) {
     if (error?.name === 'TimeoutError' || error?.name === 'AbortError') throw new Error('The request timed out. Please try again.');
     throw new Error('Spotlight could not be reached. Check your connection and try again.');
@@ -311,7 +312,7 @@ if (lookupForm) {
     try {
       const files = [];
       for (const path of SAMPLE_FILES) {
-        const response = await fetch(path, { credentials: 'omit' });
+        const response = await fetch(path, { credentials: 'same-origin' });
         if (!response.ok) throw new Error('The sample files could not be loaded. Please try again.');
         files.push({ name: path.split('/').at(-1), bytes: new Uint8Array(await response.arrayBuffer()) });
       }
