@@ -1,0 +1,14 @@
+! SPOTLIGHT SYNTHETIC REDACTION DEMO — no device exported this file.
+version 17.9
+hostname demo-redacted-edge-01
+!
+interface Vlan20
+ description Demo operations gateway
+ ip address 192.0.2.2 255.255.255.0
+!
+snmp-server community [REDACTED] RO
+!
+line vty 0 4
+ transport input ssh
+!
+end

@@ -1,0 +1,30 @@
+! SPOTLIGHT SYNTHETIC DEMO — no device exported this file.
+! Cisco IOS-style show running-config excerpt; documentation addresses only.
+version 17.9
+hostname demo-edge-01
+!
+vlan 20
+ name DEMO-OPERATIONS
+!
+interface GigabitEthernet1/0/1
+ description Demo workstation segment
+ switchport mode access
+ switchport access vlan 20
+!
+interface Vlan20
+ description Demo operations gateway
+ ip address 192.0.2.1 255.255.255.0
+!
+ip dhcp pool DEMO-WORKSTATION
+ host 192.0.2.20 255.255.255.0
+ hardware-address 0200.0000.0020
+ client-name demo-workstation
+!
+ip http server
+ip ssh version 2
+logging on
+!
+line vty 0 4
+ transport input telnet ssh
+!
+end

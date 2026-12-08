@@ -6,16 +6,22 @@ on:
     paths:
       - 'assessment-preview.html'
       - 'assessment-report.html'
+      - 'preview-privacy.html'
       - 'assets/css/assessment-preview.css'
       - 'assets/js/assessment-preview*.mjs'
       - 'assets/js/assessment-report.mjs'
+      - 'assets/js/preview-*.mjs'
       - 'assets/js/main.js'
       - 'assets/js/preview-config.js'
+      - 'assets/samples/**'
       - 'docs/ASSESSMENT_PREVIEW_FINISH_README.md'
       - 'docs/public-preview-api.md'
+      - 'netlify/**'
       - 'netlify.toml'
       - 'package.json'
-      - 'tests/assessment-preview.test.mjs'
+      - 'package-lock.json'
+      - 'tests/**'
+      - 'tools/**'
       - '.github/workflows/assessment-preview.yml'
 
 permissions:
@@ -39,12 +45,18 @@ jobs:
           node-version: '22'
       - run: npm test
       - name: JavaScript syntax
+        shell: bash
         run: |
           node --check assets/js/main.js
           node --check assets/js/preview-config.js
           node --check assets/js/assessment-preview-core.mjs
           node --check assets/js/assessment-preview.mjs
           node --check assets/js/assessment-report.mjs
+          for file in assets/js/preview-*.mjs netlify/functions/*.mjs netlify/lib/*.mjs tools/*.mjs; do
+            node --check "$file"
+          done
+      - name: Lockfile matches package.json
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund && git diff --exit-code package-lock.json
       - name: Whitespace check
         shell: bash
         run: |

@@ -1,9 +1,44 @@
 # Netlify configuration — static site, no build step.
 # The whole repo root is published as-is (plain HTML/CSS/JS).
+# netlify/functions holds the assessment preview's email/Pipedrive/Slack functions.
 
 [build]
   publish = "."
   command = ""
+
+# package.json only lists @netlify/blobs for those functions. Netlify installs it;
+# install scripts are skipped.
+[build.environment]
+  NODE_VERSION = "22"
+  NPM_FLAGS = "--ignore-scripts --no-audit --no-fund"
+
+[functions]
+  directory = "netlify/functions"
+
+# --- Keep source folders that sit under the published root from being served ---
+[[redirects]]
+  from = "/netlify/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/node_modules/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/tests/*"
+  to = "/404.html"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/tools/*"
+  to = "/404.html"
+  status = 404
+  force = true
 
 # --- Legacy WordPress URLs (trailing-slash paths) → static pages -----------
 # Preserves inbound links / SEO from the old WP site so they don't 404.
@@ -68,11 +103,10 @@
   [headers.values]
     Access-Control-Allow-Origin = "*"
 
-# Verification tokens are consumed in the browser and report content is loaded
-# only after API verification. Do not index or cache the report page.
-# [[headers]] entries cannot interpolate preview-config.js. If a separate API
-# origin is selected, add that exact HTTPS origin to connect-src in both scoped
-# policies below as part of the same reviewed deployment change.
+# The preview pages call only same-origin functions (/api/preview/*), so
+# connect-src 'self' is enough. The report link's token is read in the browser
+# and the report is loaded only after the verify function accepts it. Do not
+# index or cache the report page.
 [[headers]]
   # The trailing wildcard also covers Netlify Pretty URL variants such as
   # /assessment-preview and /assessment-preview/.
