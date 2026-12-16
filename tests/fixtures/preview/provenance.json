@@ -1,0 +1,117 @@
+{
+  "fixture_set": "spotlight-public-preview",
+  "synthetic": true,
+  "created_utc_date": "2026-11-21",
+  "description": "Handwritten parser demonstrations. No file was exported from a customer or vendor tenant, scanner, or appliance.",
+  "files": [
+    {
+      "name": "cisco_ios_demo.txt",
+      "kind": "illustrative_configuration_excerpt",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://www.cisco.com/en/US/docs/routers/access/800/850/software/configuration/guide/sampconf.html"
+      ]
+    },
+    {
+      "name": "fortios_demo.conf",
+      "kind": "illustrative_configuration_excerpt",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://docs.fortinet.com/document/fortigate/7.4.6/administration-guide/656084/firewall-policy",
+        "https://docs.fortinet.com/document/fortigate/7.4.2/administration-guide/702257/configuration-backups"
+      ]
+    },
+    {
+      "name": "sonicwall_cli_demo.txt",
+      "kind": "illustrative_e_cli_excerpt",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://www.sonicwall.com/techdocs/pdf/sonicosx-7-command-line-interface-reference-guide.pdf",
+        "https://www.sonicwall.com/techdocs/pdf/nsv-series-on-vmware-getting-started-guide.pdf",
+        "https://www.sonicwall.com/support/knowledge-base/how-to-copy-a-sonicos-cli-configuration-from-the-command-line/kA1VN0000000LAx0AM"
+      ]
+    },
+    {
+      "name": "unifi_devices_api_demo.json",
+      "kind": "illustrative_api_response",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://developer.ui.com/network/v10.6.102/getadopteddeviceoverviewpage"
+      ]
+    },
+    {
+      "name": "crowdstrike_discover_api_demo.json",
+      "kind": "illustrative_api_response",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://developer.crowdstrike.com/api-reference/collections/discover/"
+      ]
+    },
+    {
+      "name": "crowdstrike_spotlight_api_demo.json",
+      "kind": "illustrative_api_response",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://developer.crowdstrike.com/api-reference/collections/spotlight-vulnerabilities/"
+      ]
+    },
+    {
+      "name": "dragos_mapped_assets_demo.csv",
+      "kind": "spotlight_mapping_template",
+      "public_demo": true,
+      "native_export": false,
+      "documented_vendor_schema": false,
+      "references": [
+        "https://www.dragos.com/request-a-demo"
+      ]
+    },
+    {
+      "name": "dragos_mapped_findings_demo.csv",
+      "kind": "spotlight_mapping_template",
+      "public_demo": true,
+      "native_export": false,
+      "documented_vendor_schema": false,
+      "references": [
+        "https://www.dragos.com/request-a-demo"
+      ]
+    },
+    {
+      "name": "nessus_v2_demo.nessus",
+      "kind": "illustrative_nessus_v2_xml",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://docs.tenable.com/quick-reference/nessus-file-format/Nessus-File-Format.pdf"
+      ]
+    },
+    {
+      "name": "redacted_cisco_demo.txt",
+      "kind": "redaction_test",
+      "public_demo": true,
+      "native_export": false,
+      "references": [
+        "https://www.cisco.com/en/US/docs/routers/access/800/850/software/configuration/guide/sampconf.html"
+      ]
+    },
+    {
+      "name": "unsupported_demo.txt",
+      "kind": "unsupported_format_test",
+      "public_demo": false,
+      "native_export": false,
+      "references": []
+    },
+    {
+      "name": "suspicious_prompt_injection_demo.txt",
+      "kind": "untrusted_input_test",
+      "public_demo": false,
+      "native_export": false,
+      "references": []
+    }
+  ]
+}

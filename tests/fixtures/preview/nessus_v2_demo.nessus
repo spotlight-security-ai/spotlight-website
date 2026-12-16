@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<NessusClientData_v2>
+  <Policy>
+    <policyName>Spotlight synthetic demonstration</policyName>
+  </Policy>
+  <Report name="Spotlight synthetic demonstration">
+    <ReportHost name="203.0.113.20">
+      <HostProperties>
+        <tag name="host-ip">203.0.113.20</tag>
+        <tag name="host-fqdn">demo-scanned-host.example.test</tag>
+        <tag name="operating-system">ExampleOS 1.0</tag>
+        <tag name="mac-address">02:00:00:00:00:20</tag>
+        <tag name="HOST_START">Fri Nov 20 12:00:00 2026</tag>
+        <tag name="HOST_END">Fri Nov 20 12:05:00 2026</tag>
+      </HostProperties>
+      <ReportItem port="443" svc_name="https" protocol="tcp" severity="2" pluginID="999999999" pluginName="Synthetic demonstration finding" pluginFamily="Spotlight Demo">
+        <risk_factor>Medium</risk_factor>
+        <synopsis>Illustrative finding for parser testing.</synopsis>
+        <description>This is generated test data. No scan was performed and no vulnerability is asserted.</description>
+        <solution>Review the source system and validate any real finding independently.</solution>
+        <plugin_output>Demonstration marker: demo-scanned-host.example.test</plugin_output>
+      </ReportItem>
+      <ReportItem port="0" svc_name="general" protocol="tcp" severity="0" pluginID="999999998" pluginName="Synthetic scan information" pluginFamily="Spotlight Demo">
+        <risk_factor>None</risk_factor>
+        <description>Generated test metadata.</description>
+      </ReportItem>
+    </ReportHost>
+  </Report>
+</NessusClientData_v2>

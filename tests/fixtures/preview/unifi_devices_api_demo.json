@@ -1,0 +1,34 @@
+{
+  "count": 2,
+  "data": [
+    {
+      "features": ["switching"],
+      "firmwareUpdatable": false,
+      "firmwareVersion": "7.0.0",
+      "id": "00000000-0000-4000-8000-000000000001",
+      "interfaces": ["ports"],
+      "ipAddress": "192.0.2.30",
+      "macAddress": "02:00:00:00:00:30",
+      "model": "USW-Lite-8-PoE",
+      "name": "demo-switch-01",
+      "state": "ONLINE",
+      "supported": true
+    },
+    {
+      "features": ["wifi"],
+      "firmwareUpdatable": false,
+      "firmwareVersion": "7.0.0",
+      "id": "00000000-0000-4000-8000-000000000002",
+      "interfaces": ["radios"],
+      "ipAddress": "192.0.2.31",
+      "macAddress": "02:00:00:00:00:31",
+      "model": "U6-Lite",
+      "name": "demo-ap-01",
+      "state": "ONLINE",
+      "supported": true
+    }
+  ],
+  "limit": 25,
+  "offset": 0,
+  "totalCount": 2
+}

@@ -1,0 +1,34 @@
+{
+  "errors": [],
+  "meta": {
+    "pagination": {
+      "limit": 100,
+      "offset": 0,
+      "total": 2
+    }
+  },
+  "resources": [
+    {
+      "id": "demo-discover-asset-001",
+      "hostname": "demo-workstation-01",
+      "system_manufacturer": "Example Devices Inc.",
+      "system_product_name": "Demo Workstation",
+      "os_version": "Windows 11 (demo)",
+      "platform_name": "Windows",
+      "current_local_ip": "192.0.2.20",
+      "first_seen_timestamp": "2026-11-01T12:00:00Z",
+      "last_seen_timestamp": "2026-11-20T12:00:00Z"
+    },
+    {
+      "id": "demo-discover-asset-002",
+      "hostname": "demo-server-01",
+      "system_manufacturer": "Example Devices Inc.",
+      "system_product_name": "Demo Server",
+      "os_version": "Ubuntu 22.04 (demo)",
+      "platform_name": "Linux",
+      "current_local_ip": "192.0.2.21",
+      "first_seen_timestamp": "2026-11-02T12:00:00Z",
+      "last_seen_timestamp": "2026-11-20T12:00:00Z"
+    }
+  ]
+}

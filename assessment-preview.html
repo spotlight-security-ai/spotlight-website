@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Device &amp; Configuration Preview | Spotlight Security</title>
-  <meta name="description" content="Look up a device model and review sanitized configuration exports. See evidence-backed findings, coverage gaps, and practical next steps." />
+  <meta name="description" content="Look up a device model and check configuration exports right in your browser. Your files never leave your computer. See evidence-backed findings, coverage gaps, and practical next steps." />
   <link rel="icon" type="image/png" href="assets/img/favicon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -46,7 +46,7 @@
           <a class="preview-back" href="index.html#assessment">Spotlight assessments</a>
           <span class="eyebrow">A first look from your evidence</span>
           <h1 class="hero-title">Know the device.<br /><span class="grad-text">See the next step.</span></h1>
-          <p class="lead">Search a make and model, then preview what sanitized configuration exports can reveal. Every result shows its evidence and its limits.</p>
+          <p class="lead">Search a make and model, then preview what your configuration exports reveal. The checks run in your browser, so your files never leave your computer. Every result shows its evidence and its limits.</p>
           <div class="btn-row">
             <a class="btn btn--primary" href="#device-search">Check a device</a>
             <a class="btn btn--ghost" href="#config-preview">Preview configurations</a>
@@ -56,7 +56,7 @@
         <aside class="preview-intro" aria-label="What this preview provides">
           <div class="preview-intro__top"><span class="preview-kicker">PREVIEW SCOPE</span><span class="preview-intro__live">EVIDENCE FIRST</span></div>
           <div class="preview-intro__item"><span class="preview-intro__icon">01</span><div><strong>Find a model</strong><p>See the exact collection and qualification evidence Spotlight has recorded.</p></div></div>
-          <div class="preview-intro__item"><span class="preview-intro__icon">02</span><div><strong>Review exports</strong><p>Surface supported checks from redacted files, with the source of each finding.</p></div></div>
+          <div class="preview-intro__item"><span class="preview-intro__icon">02</span><div><strong>Review exports</strong><p>Run supported checks in your browser, with the source of each finding. Nothing is uploaded.</p></div></div>
           <div class="preview-intro__item"><span class="preview-intro__icon">03</span><div><strong>Plan the next move</strong><p>Get practical follow-up steps and see what still needs verification.</p></div></div>
           <div class="preview-intro__foot">A readable export does not establish continuous monitoring or device control.</div>
         </aside>
@@ -95,45 +95,37 @@
 
           <section id="config-preview" class="preview-panel" aria-labelledby="config-title">
             <div class="preview-panel__eyebrow"><span>CONFIGURATION PREVIEW</span><span>02 / 02</span></div>
-            <h3 id="config-title">Bring redacted exports</h3>
-            <p>Add up to five sanitized files. Spotlight will report supported observations, findings, and gaps for those files only.</p>
+            <h3 id="config-title">Check your exports</h3>
+            <p>Add up to five configuration or scanner exports. They are read in this browser and never uploaded. You will see supported observations, findings, and gaps for those files only.</p>
             <form id="preview-form" novalidate>
               <div class="preview-field"><label for="config-files">Configuration files</label>
                 <input id="config-files" name="files" type="file" multiple accept=".txt,.cfg,.conf,.json,.xml,.csv,.tsv,.rsc,.exp,.nessus,.log" required />
                 <label class="preview-drop" for="config-files"><span class="preview-drop__mark" aria-hidden="true">+</span><strong>Choose files to review</strong><span>Text exports · up to 5 files, 5 MiB each</span></label>
                 <ul id="file-list" class="preview-file-list" aria-live="polite"></ul>
               </div>
-              <div class="preview-field"><label for="observed-at">When were these files exported? <span class="preview-optional">optional</span></label><input id="observed-at" name="observed_at" type="datetime-local" /><p>Use the collection time, not the upload time. Leave blank if unknown; that limits what the preview can verify.</p></div>
-              <label class="preview-confirm"><input id="sanitized-confirm" type="checkbox" required /><span>I have removed passwords, tokens, private keys, and other secrets from these copies.</span></label>
-              <button class="btn btn--primary" type="submit" data-preview-submit disabled>Review sanitized files</button>
+              <div class="preview-field"><label for="observed-at">When were these files exported? <span class="preview-optional">optional</span></label><input id="observed-at" name="observed_at" type="datetime-local" /><p>Use the collection time. Leave blank if unknown; that limits what the preview can verify.</p></div>
+              <div class="preview-actions">
+                <button class="btn btn--primary" type="submit" data-preview-submit disabled>Check these files</button>
+                <button id="sample-run" class="btn btn--ghost" type="button" data-preview-submit disabled>Try a synthetic sample</button>
+              </div>
             </form>
-            <p class="preview-privacy">Before upload, your browser checks for common secret patterns and stops if it finds one. This check cannot prove a file is free of secrets.</p>
+            <p class="preview-privacy">Your files never leave this computer. Spotlight receives nothing unless you ask for an emailed copy of the results, and then only the results, not your files. <a href="preview-privacy.html">Privacy notice</a></p>
             <div id="preview-message" class="preview-message" role="status" aria-live="polite" hidden></div>
             <div id="preview-results" class="preview-results" hidden></div>
-            <div id="sample-contribution" class="preview-share" hidden>
-              <span class="preview-kicker">OPTIONAL FORMAT SAMPLE</span>
-              <h4>Help us recognize this export</h4>
-              <p>One or more files could not be fully recognized. You can separately share one sanitized text file, up to 1 MiB, to help improve format support. Spotlight stores it encrypted for manual staff review; staff access ends after 30 days. Sharing will not change your preview or trigger an automatic report or follow-up.</p>
-              <form id="sample-contribution-form" novalidate>
-                <div class="preview-field"><label for="sample-file">File to share</label><select id="sample-file" name="sample_file"></select></div>
-                <label class="preview-confirm"><input id="sample-consent" type="checkbox" required /><span>I have removed secrets from this selected file and agree to encrypted storage and manual review to improve format support. Staff access ends after 30 days.</span></label>
-                <button class="btn btn--ghost" type="submit" data-preview-submit disabled>Share sanitized sample</button>
-              </form>
-              <div id="sample-message" class="preview-message" role="status" aria-live="polite" hidden></div>
-            </div>
             <div id="report-delivery" class="preview-delivery" hidden>
-              <span class="preview-kicker">KEEP THE DETAIL</span>
-              <h4>View the full preview report</h4>
-              <p>Enter a work email to receive a link. Open it to verify your email and view the full report.</p>
+              <span class="preview-kicker">KEEP THE RESULTS</span>
+              <h4>Email yourself a private link</h4>
+              <p>We will email a link to these results. Open it within 24 hours; opening it confirms your email address.</p>
               <form id="report-email-form" novalidate>
                 <div class="preview-fields preview-fields--two">
                   <div class="preview-field"><label for="lead-name">Your name</label><input id="lead-name" name="name" type="text" autocomplete="name" maxlength="100" required /></div>
                   <div class="preview-field"><label for="lead-email">Work email</label><input id="lead-email" name="email" type="email" autocomplete="email" maxlength="254" required /></div>
                 </div>
                 <div class="preview-field"><label for="lead-company">Organization</label><input id="lead-company" name="company" type="text" autocomplete="organization" maxlength="120" required /></div>
-                <label class="preview-confirm"><input id="lead-consent" type="checkbox" required /><span>Email my report and allow Spotlight to follow up about this preview.</span></label>
-                <button class="btn btn--primary" type="submit" data-preview-submit disabled>Send verification link</button>
+                <label class="preview-confirm"><input id="lead-consent" type="checkbox" required /><span>Please email me a private link to this report. Spotlight will keep the report for 24 hours, store my contact details, and may follow up about the results. My files never leave this computer.</span></label>
+                <button class="btn btn--primary" type="submit" data-preview-submit disabled>Email me the link</button>
               </form>
+              <p class="preview-privacy">How we handle this: <a href="preview-privacy.html">preview privacy notice</a>.</p>
               <div id="report-email-message" class="preview-message" role="status" aria-live="polite" hidden></div>
             </div>
           </section>
@@ -155,7 +147,7 @@
         <div class="col"><img class="footer-logo" src="assets/img/logo-header.png" alt="Spotlight Security" /><p class="about-blurb">Security posture management for IT, IoT, and OT. See the evidence, understand the limits, and decide what to do next.</p><p class="brand-line">IT-grade security, OT-grade manners.</p></div>
         <div class="col"><h5>Product</h5><ul><li><a href="platform.html">Platform</a></li><li><a href="demo.html">See it work</a></li><li><a href="assessment-preview.html">Assessment preview</a></li><li><a href="index.html#pricing">Pricing</a></li></ul></div>
         <div class="col"><h5>Company</h5><ul><li><a href="about.html">About Us</a></li><li><a href="about.html#team">Our Team</a></li><li><a href="contact.html">Contact Sales</a></li><li><a href="https://dashboard.spotlightsecurity.ai/signin">Customer Log in</a></li></ul></div>
-        <div class="col"><h5>Get in touch</h5><ul><li><a href="mailto:sales@spotlightsecurity.ai">sales@spotlightsecurity.ai</a></li></ul></div>
+        <div class="col"><h5>Get in touch</h5><ul><li><a href="mailto:sales@spotlightsecurity.ai">sales@spotlightsecurity.ai</a></li><li><a href="preview-privacy.html">Preview privacy notice</a></li></ul></div>
       </div>
       <div class="footer-bottom"><span>© <span data-year>2026</span> Spotlight Security. All rights reserved.</span><span>Protecting critical infrastructure.</span></div>
     </div>

@@ -1,0 +1,3 @@
+SPOTLIGHT SYNTHETIC TEST INPUT
+This file has no recognized network export structure.
+It is an unsupported-format edge case, not a configuration.

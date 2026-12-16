@@ -1,0 +1,3 @@
+source_product,asset_id,name,vendor,model,firmware_version,ip_address,mac_address,protocol,zone,last_seen_utc
+Dragos Platform (demo mapping),demo-ot-001,demo-controller-01,Example Automation,Demo Controller,1.0,203.0.113.10,02:00:00:00:01:10,Modbus,Demo Cell A,2026-11-20T12:00:00Z
+Dragos Platform (demo mapping),demo-ot-002,demo-hmi-01,Example Automation,Demo HMI,2.0,203.0.113.11,02:00:00:00:01:11,OPC UA,Demo Cell A,2026-11-20T12:00:00Z
